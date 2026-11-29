@@ -131,25 +131,11 @@ const activeNames = (page: Page) => namesIn(page, 'Complete')
 const completedNames = (page: Page) => namesIn(page, 'Untick')
 
 /**
- * Row order while the reorder edit state is open.
- *
- * Rows are addressed by `aria-roledescription="sortable"` — dnd-kit replaces the
- * list-item role with `button` on a draggable row, so `getByRole('listitem')`
- * matches nothing here. This is an ARIA attribute, not a class name: it is what
- * a screen reader announces the row as.
+ * The drag grip on one of today's live rows. Only the grip carries dnd-kit's
+ * listeners, so the row itself stays a list item.
  */
-function sortableRows(page: Page) {
-  return activeRegion(page).locator('[aria-roledescription="sortable"]')
-}
-
-function reorderNames(page: Page) {
-  // Read the name element rather than stripping glyphs out of the row's text.
-  // The grip used to be the only one; v15 adds move-to-top and send-to-bottom,
-  // and aria-hidden does not keep a glyph out of textContent — so a strip list
-  // would have to grow every time a row gains a control.
-  return sortableRows(page).evaluateAll((els) =>
-    els.map((e) => (e.querySelector('.day-name-text')?.textContent ?? '').trim()),
-  )
+function grip(page: Page, name: string) {
+  return activeRegion(page).getByRole('button', { name: `Reorder ${name}`, exact: true })
 }
 
 /**
@@ -190,36 +176,38 @@ async function watchKeydownListeners(page: Page) {
 }
 
 /**
- * Reorder with the keyboard. dnd-kit's KeyboardSensor is the accessible path
- * through exactly the same code a pointer drag runs — Space lifts, an arrow
- * moves, Space drops — so this drives the real thing rather than a shortcut
- * around it. A synthesised pointer drag is also covered, once, below.
+ * Lifts a row with the keyboard: focus its grip, press Space, and wait until
+ * the sensor is actually listening. Returns the grip.
  */
-async function dragWithKeyboard(
-  page: Page,
-  name: string,
-  key: 'ArrowUp' | 'ArrowDown',
-  { expectMove = true }: { expectMove?: boolean } = {},
-) {
-  const row = sortableRows(page).filter({ hasText: name })
+async function liftWithKeyboard(page: Page, name: string) {
+  const handle = grip(page, name)
   await watchKeydownListeners(page)
-  await row.focus()
+  await handle.focus()
 
   // Every step waits on a signal, never a sleep. Firing the three keys back to
   // back races both the lift and the move, and the drop then commits an order
   // that never changed — which fails as "the drag did nothing" and looks like a
   // product bug rather than a test bug.
   await page.keyboard.press('Space')
-  await expect(row).toHaveAttribute('aria-pressed', 'true')
+  await expect(handle).toHaveAttribute('aria-pressed', 'true')
   // ...and the lift is only half the signal: wait until the sensor is actually
-  // listening, or the arrow below lands on the floor. This matters just as much
-  // when no move is expected — an arrow that was never received would pass a
-  // "it did not move" assertion without proving anything at all.
+  // listening, or an arrow sent next lands on the floor.
   await expect
     .poll(() =>
       page.evaluate(() => (document as unknown as { __keydowns?: number }).__keydowns ?? 0),
     )
     .toBeGreaterThan(0)
+  return handle
+}
+
+/**
+ * Reorder with the keyboard. dnd-kit's KeyboardSensor is the accessible path
+ * through exactly the same code a pointer drag runs — Space lifts, an arrow
+ * moves, Space drops — so this drives the real thing rather than a shortcut
+ * around it. A synthesised pointer drag is also covered, once, below.
+ */
+async function dragWithKeyboard(page: Page, name: string, key: 'ArrowUp' | 'ArrowDown') {
+  const handle = await liftWithKeyboard(page, name)
 
   await page.keyboard.press(key)
   // dnd-kit previews a drag with CSS transforms — the DOM order does NOT change
@@ -227,14 +215,12 @@ async function dragWithKeyboard(
   // acquiring a non-identity transform. Waiting on row ORDER here can never
   // succeed, and waiting on nothing at all lets the arrow and the drop land in
   // one frame, which silently commits an unchanged order.
-  if (expectMove) {
-    await expect
-      .poll(() => row.evaluate((el) => getComputedStyle(el).transform))
-      .not.toMatch(/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/)
-  }
+  await expect
+    .poll(() => row(page, name).evaluate((el) => getComputedStyle(el).transform))
+    .not.toMatch(/^(none|matrix\(1, 0, 0, 1, 0, 0\))$/)
 
   await page.keyboard.press('Space')
-  await expect(row).not.toHaveAttribute('aria-pressed', 'true')
+  await expect(handle).not.toHaveAttribute('aria-pressed', 'true')
 }
 
 /*
@@ -329,8 +315,8 @@ function overdueSeed(
 // Rendering and ordering
 // ---------------------------------------------------------------------------
 
-test('baseline tasks render above non-baseline ones', async ({ page, app }) => {
-  // Named so the alphabet would invert this if the band were not doing the work.
+test('baseline does not lift a task above the rest', async ({ page, app }) => {
+  // Named so a baseline band would invert this if one were still doing work.
   app.seed.task({ name: 'Zebra baseline', cadence: 'day', is_baseline: true })
   app.seed.task({ name: 'Yak baseline', cadence: 'day', is_baseline: true })
   app.seed.task({ name: 'Apple ordinary', cadence: 'day' })
@@ -340,10 +326,10 @@ test('baseline tasks render above non-baseline ones', async ({ page, app }) => {
 
   await expect
     .poll(() => activeNames(page))
-    .toEqual(['Yak baseline', 'Zebra baseline', 'Apple ordinary', 'Banana ordinary'])
+    .toEqual(['Apple ordinary', 'Banana ordinary', 'Yak baseline', 'Zebra baseline'])
 })
 
-test('within a band tasks are alphabetical by default', async ({ page, app }) => {
+test('tasks are alphabetical by default', async ({ page, app }) => {
   // Seeded in an order that is neither alphabetical nor its reverse.
   app.seed.task({ name: 'Mop the floor', cadence: 'day' })
   app.seed.task({ name: 'Air the room', cadence: 'day' })
@@ -357,24 +343,20 @@ test('within a band tasks are alphabetical by default', async ({ page, app }) =>
     .toEqual(['Air the room', 'Call the vet', 'Mop the floor', 'Zip the bag'])
 })
 
-test('days.task_order overrides alphabetical order and cannot cross the baseline band', async ({
-  page,
-  app,
-}) => {
+test('days.task_order overrides alphabetical order, baseline included', async ({ page, app }) => {
   const aBase = app.seed.task({ name: 'A baseline', cadence: 'day', is_baseline: true })
   const bBase = app.seed.task({ name: 'B baseline', cadence: 'day', is_baseline: true })
   const cPlain = app.seed.task({ name: 'C ordinary', cadence: 'day' })
   const dPlain = app.seed.task({ name: 'D ordinary', cadence: 'day' })
 
-  // Asks for the two non-baseline tasks first, and for B before A inside the
-  // baseline band. The band must win; the within-band request must be honoured.
+  // Asks for the two non-baseline tasks first. Nothing overrides the arrangement.
   app.seed.day(app.today, { task_order: [dPlain, cPlain, bBase, aBase] })
 
   await page.goto(app.url)
 
   await expect
     .poll(() => activeNames(page))
-    .toEqual(['B baseline', 'A baseline', 'D ordinary', 'C ordinary'])
+    .toEqual(['D ordinary', 'C ordinary', 'B baseline', 'A baseline'])
 })
 
 test('dailies and today’s placements appear; a future placement does not', async ({
@@ -580,55 +562,6 @@ test('a quick undo lands, even before the first tick has', async ({ page, app })
   // has not been sent yet.
   await expect.poll(() => sent).toEqual(['complete', 'uncomplete'])
   await expect.poll(async () => (await dayView(app)).tasks[0]!.is_done).toBe(false)
-})
-
-/*
- * The baseline divider is drawn once, not once per doneness band.
- *
- * Done rows sort below every live one and carry their own baseline boundary, so
- * a list holding both used to show the 2px rule twice.
- */
-test('the baseline divider is drawn once, even with done rows below', async ({ page, app }) => {
-  const doneBaseline = app.seed.task({
-    name: 'BBB done baseline',
-    cadence: 'day',
-    is_baseline: true,
-  })
-  const donePlain = app.seed.task({ name: 'DDD done plain', cadence: 'day' })
-  app.seed.task({ name: 'AAA baseline', cadence: 'day', is_baseline: true })
-  app.seed.task({ name: 'CCC plain', cadence: 'day' })
-  app.seed.completion(doneBaseline, app.today)
-  app.seed.completion(donePlain, app.today)
-
-  await page.goto(app.url)
-  await expect(activeRegion(page).getByRole('checkbox')).toHaveCount(4)
-  await expect(activeRegion(page).locator('.day-row--band-start')).toHaveCount(1)
-})
-
-/*
- * The case the test above cannot see, because it always leaves a live plain row
- * above the done band: guarding the divider on doneness drew it correctly there
- * while removing it ENTIRELY here. The boundary is a property of the list, so
- * both shapes have to be asserted.
- */
-test('the baseline divider survives every plain row being done', async ({ page, app }) => {
-  app.seed.task({ name: 'AAA baseline', cadence: 'day', is_baseline: true })
-  const plain = app.seed.task({ name: 'ZZZ plain', cadence: 'day' })
-  app.seed.completion(plain, app.today)
-
-  await page.goto(app.url)
-  await expect(activeRegion(page).getByRole('checkbox')).toHaveCount(2)
-  await expect(activeRegion(page).locator('.day-row--band-start')).toHaveCount(1)
-})
-
-/* And it is not drawn when there is no boundary to mark. */
-test('no baseline task means no divider', async ({ page, app }) => {
-  app.seed.task({ name: 'AAA plain', cadence: 'day' })
-  app.seed.task({ name: 'BBB plain', cadence: 'day' })
-
-  await page.goto(app.url)
-  await expect(activeRegion(page).getByRole('checkbox')).toHaveCount(2)
-  await expect(activeRegion(page).locator('.day-row--band-start')).toHaveCount(0)
 })
 
 /*
@@ -1058,85 +991,54 @@ test('a Day row name is not a control, though the row has an Edit button', async
 })
 
 // ---------------------------------------------------------------------------
-// Reorder
+// Reorder — by a grip on each row, with no mode to enter
 // ---------------------------------------------------------------------------
 
-test('dragging a task in the reorder state persists days.task_order', async ({ page, app }) => {
+test('dragging a task by its grip persists days.task_order', async ({ page, app }) => {
   const alpha = app.seed.task({ name: 'Alpha job', cadence: 'day' })
   const bravo = app.seed.task({ name: 'Bravo job', cadence: 'day' })
   const charlie = app.seed.task({ name: 'Charlie job', cadence: 'day' })
 
   await page.goto(app.url)
+  // Both of Day's fetches have to land before a drag starts: a re-render
+  // arriving mid-drag re-registers the sortable nodes.
   await expect.poll(() => activeNames(page)).toEqual(['Alpha job', 'Bravo job', 'Charlie job'])
 
-  await page.getByRole('button', { name: /^reorder$/i }).click()
   await dragWithKeyboard(page, 'Bravo job', 'ArrowUp')
-  await expect.poll(() => reorderNames(page)).toEqual(['Bravo job', 'Alpha job', 'Charlie job'])
-
-  await page.getByRole('button', { name: /^done reordering$/i }).click()
   await expect.poll(() => activeNames(page)).toEqual(['Bravo job', 'Alpha job', 'Charlie job'])
 
-  const day = await dayView(app)
-  expect(notDone(day).map((t) => t.id)).toEqual([bravo, alpha, charlie])
+  // Saved by the drop itself.
+  await expect
+    .poll(async () => notDone(await dayView(app)).map((t) => t.id))
+    .toEqual([bravo, alpha, charlie])
 
   await page.reload()
   await expect.poll(() => activeNames(page)).toEqual(['Bravo job', 'Alpha job', 'Charlie job'])
 })
 
-/**
- * Bands never mix. Each band is its own drag context, so a baseline task and a
- * non-baseline one are never draggable against each other — the boundary is not
- * a rule being enforced, it is a move that cannot be expressed.
- */
-test('a drag cannot move a task across the baseline boundary', async ({ page, app }) => {
-  app.seed.task({ name: 'Zulu baseline', cadence: 'day', is_baseline: true })
-  app.seed.task({ name: 'Alpha job', cadence: 'day' })
+test('a baseline task drags below a plain one', async ({ page, app }) => {
+  app.seed.task({ name: 'Alpha baseline', cadence: 'day', is_baseline: true })
   app.seed.task({ name: 'Bravo job', cadence: 'day' })
 
   await page.goto(app.url)
-  await expect.poll(() => activeNames(page)).toEqual(['Zulu baseline', 'Alpha job', 'Bravo job'])
+  await expect.poll(() => activeNames(page)).toEqual(['Alpha baseline', 'Bravo job'])
 
-  await page.getByRole('button', { name: /^reorder$/i }).click()
-
-  // The top non-baseline task cannot be lifted above the baseline one.
-  await dragWithKeyboard(page, 'Alpha job', 'ArrowUp', { expectMove: false })
-  await expect.poll(() => reorderNames(page)).toEqual(['Zulu baseline', 'Alpha job', 'Bravo job'])
-
-  await page.getByRole('button', { name: /^done reordering$/i }).click()
-  const day = await dayView(app)
-  expect(notDone(day).map((t) => t.name)).toEqual(['Zulu baseline', 'Alpha job', 'Bravo job'])
+  await dragWithKeyboard(page, 'Alpha baseline', 'ArrowDown')
+  await expect.poll(() => activeNames(page)).toEqual(['Bravo job', 'Alpha baseline'])
+  await expect
+    .poll(async () => notDone(await dayView(app)).map((t) => t.name))
+    .toEqual(['Bravo job', 'Alpha baseline'])
 })
 
-test('a task moves freely inside its own band, below a baseline one', async ({ page, app }) => {
-  app.seed.task({ name: 'Zulu baseline', cadence: 'day', is_baseline: true })
+test('a pointer drag on the grip reorders too', async ({ page, app }) => {
   app.seed.task({ name: 'Alpha job', cadence: 'day' })
   app.seed.task({ name: 'Bravo job', cadence: 'day' })
 
   await page.goto(app.url)
-  // Both of Day's fetches have to land before the edit state opens: a re-render
-  // arriving mid-drag re-registers the sortable nodes. Every other reorder test
-  // waits here for the same reason.
-  await expect.poll(() => activeNames(page)).toEqual(['Zulu baseline', 'Alpha job', 'Bravo job'])
-  await page.getByRole('button', { name: /^reorder$/i }).click()
+  await expect.poll(() => activeNames(page)).toEqual(['Alpha job', 'Bravo job'])
 
-  await dragWithKeyboard(page, 'Bravo job', 'ArrowUp')
-  await expect.poll(() => reorderNames(page)).toEqual(['Zulu baseline', 'Bravo job', 'Alpha job'])
-
-  await page.getByRole('button', { name: /^done reordering$/i }).click()
-  const day = await dayView(app)
-  expect(notDone(day).map((t) => t.name)).toEqual(['Zulu baseline', 'Bravo job', 'Alpha job'])
-})
-
-test('a pointer drag reorders too', async ({ page, app }) => {
-  app.seed.task({ name: 'Alpha job', cadence: 'day' })
-  app.seed.task({ name: 'Bravo job', cadence: 'day' })
-
-  await page.goto(app.url)
-  await page.getByRole('button', { name: /^reorder$/i }).click()
-
-  const rows = sortableRows(page)
-  const from = await rows.filter({ hasText: 'Bravo job' }).boundingBox()
-  const to = await rows.filter({ hasText: 'Alpha job' }).boundingBox()
+  const from = await grip(page, 'Bravo job').boundingBox()
+  const to = await grip(page, 'Alpha job').boundingBox()
   expect(from && to).toBeTruthy()
 
   // Stepped moves: dnd-kit needs real intermediate pointer events, and the
@@ -1147,15 +1049,18 @@ test('a pointer drag reorders too', async ({ page, app }) => {
   await page.mouse.move(to!.x + to!.width / 2, to!.y - 4, { steps: 6 })
   await page.mouse.up()
 
-  await expect.poll(() => reorderNames(page)).toEqual(['Bravo job', 'Alpha job'])
+  await expect.poll(() => activeNames(page)).toEqual(['Bravo job', 'Alpha job'])
+  await expect
+    .poll(async () => notDone(await dayView(app)).map((t) => t.name))
+    .toEqual(['Bravo job', 'Alpha job'])
 })
 
-/**
- * D5. The arrangement is the user's work: if the write fails it must still be on
- * screen to retry. Clearing the edit state before awaiting the command threw it
- * away silently and snapped the list back to the server's order.
+/*
+ * A drop is one gesture now, not the end of an editing session, so a failed
+ * save puts the row back where the server has it and says so — there is no
+ * pile of unsaved work on screen to protect.
  */
-test('a failed reorder keeps the arrangement instead of discarding it', async ({ page, app }) => {
+test('a failed save puts the row back and says why', async ({ page, app }) => {
   app.seed.task({ name: 'Alpha job', cadence: 'day' })
   app.seed.task({ name: 'Bravo job', cadence: 'day' })
 
@@ -1163,48 +1068,22 @@ test('a failed reorder keeps the arrangement instead of discarding it', async ({
   await expect.poll(() => activeNames(page)).toEqual(['Alpha job', 'Bravo job'])
 
   await page.route('**/api/commands/set_task_order', (r) => r.abort())
-  await page.getByRole('button', { name: /^reorder$/i }).click()
   await dragWithKeyboard(page, 'Bravo job', 'ArrowUp')
-  await expect.poll(() => reorderNames(page)).toEqual(['Bravo job', 'Alpha job'])
-
-  await page.getByRole('button', { name: /^done reordering$/i }).click()
 
   await expect(page.getByRole('alert')).toBeVisible()
-  await expect(page.getByRole('button', { name: /^done reordering$/i })).toBeVisible()
-  await expect.poll(() => reorderNames(page)).toEqual(['Bravo job', 'Alpha job'])
-
-  // Retrying the same gesture, unblocked, saves what was still on screen.
-  await page.unroute('**/api/commands/set_task_order')
-  await page.getByRole('button', { name: /^done reordering$/i }).click()
-  await expect.poll(() => activeNames(page)).toEqual(['Bravo job', 'Alpha job'])
+  await expect.poll(() => activeNames(page)).toEqual(['Alpha job', 'Bravo job'])
 })
 
-/**
- * D7. A refetch triggered by anything else during the edit state reconciles the
- * held id list against a new model, and rows get silently dropped. The mood row
- * and the panel are both frozen while reordering so that cannot happen.
- */
-/*
- * The freeze moved outward with the mood itself. The controls used to sit on the
- * page and be disabled individually; now the button that opens them is disabled,
- * so the sheet cannot be reached at all while an arrangement is unsaved. Same
- * guarantee — a mood tap refetches, and reconciling the held id list against a
- * fresh model drops rows (D7) — enforced one step earlier.
- */
-test('the mood button and the panel are frozen while reordering', async ({ page, app }) => {
-  app.seed.task({ name: 'Alpha job', cadence: 'day' })
+test('a done row has no grip', async ({ page, app }) => {
+  const done = app.seed.task({ name: 'Alpha job', cadence: 'day' })
   app.seed.task({ name: 'Bravo job', cadence: 'day' })
+  app.seed.completion(done, app.today)
 
   await page.goto(app.url)
-  await expect.poll(() => activeNames(page)).toEqual(['Alpha job', 'Bravo job'])
+  await expect.poll(() => completedNames(page)).toEqual(['Alpha job'])
 
-  const moodButton = page.getByRole('button', { name: /^Mood and log/ })
-
-  await page.getByRole('button', { name: /^reorder$/i }).click()
-  await expect(moodButton).toBeDisabled()
-
-  await page.getByRole('button', { name: /^done reordering$/i }).click()
-  await expect(moodButton).toBeEnabled()
+  await expect(grip(page, 'Bravo job')).toBeVisible()
+  await expect(grip(page, 'Alpha job')).toHaveCount(0)
 })
 
 // ---------------------------------------------------------------------------
@@ -1312,9 +1191,8 @@ test('no console errors while exercising the main gestures', async ({ page, app 
     .getByRole('button', { name: /^close$/i })
     .click()
 
-  await page.getByRole('button', { name: /^reorder$/i }).click()
-  await page.getByRole('button', { name: /^done reordering$/i }).click()
-  await expect(page.getByRole('button', { name: /^reorder$/i })).toBeVisible()
+  await dragWithKeyboard(page, 'Gesture overdue', 'ArrowUp')
+  await expect.poll(() => activeNames(page)).toEqual(['Gesture overdue', 'Gesture daily'])
 
   await page.waitForLoadState('networkidle')
   expect(errors).toEqual([])
@@ -2068,35 +1946,29 @@ test("a bulk paste is capped, and the cap is the server's rule", async ({ app })
 })
 
 /*
- * The other. Reordering is today-only, so proving the track is frozen needs
- * today's pane AND somewhere it is refusing to go — both in the same week.
- * Paging would leave today's pane behind, which is the thing being frozen.
+ * The track is locked only while a drag is in progress. A dnd-kit drag inside a
+ * snapping scroll container is the interaction that produced two wrong fixes in
+ * v4, so the scrolling is removed rather than debugged — and given back the
+ * moment the drag ends.
  */
-test('the week track is frozen while reordering', async ({ page, app }) => {
-  const day = await dayView(app)
-  test.skip(day.upcoming.length === 0, 'needs today and another pane in one week')
+test('the week track is locked while a row is being dragged', async ({ page, app }) => {
   app.seed.task({ name: 'Alpha job', cadence: 'day' })
   app.seed.task({ name: 'Bravo job', cadence: 'day' })
 
   await page.goto(app.url)
   await expect.poll(() => activeNames(page)).toEqual(['Alpha job', 'Bravo job'])
-  await expect(page.getByRole('button', { name: 'Next day' })).toBeEnabled()
 
-  await page.getByRole('button', { name: /^reorder$/i }).click()
+  const track = page.getByRole('region', { name: 'This week, day by day' })
+  const overflow = () => track.evaluate((el) => getComputedStyle(el).overflowX)
+  expect(await overflow()).not.toBe('hidden')
 
-  // Reorder is today-only, so there is nowhere to swipe to — and a dnd-kit drag
-  // inside a snapping scroll container is the interaction that produced two
-  // wrong fixes in v4. The scrolling is removed rather than debugged.
-  await expect(page.getByRole('button', { name: 'Next day' })).toBeDisabled()
-  await expect(dayButtons(page).first()).toBeDisabled()
-  expect(
-    await page
-      .getByRole('region', { name: 'This week, day by day' })
-      .evaluate((el) => getComputedStyle(el).overflowX),
-  ).toBe('hidden')
+  const handle = await liftWithKeyboard(page, 'Bravo job')
+  await expect.poll(overflow).toBe('hidden')
 
-  await page.getByRole('button', { name: /^done reordering$/i }).click()
-  await expect(page.getByRole('button', { name: 'Next day' })).toBeEnabled()
+  // Escape cancels a keyboard drag, which must unlock the track as a drop does.
+  await page.keyboard.press('Escape')
+  await expect(handle).not.toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(overflow).not.toBe('hidden')
 })
 
 test('the week endpoint is gone, and the two that replaced it answer', async ({ app }) => {
@@ -2128,7 +2000,8 @@ test('Add task opens capture with the day already chosen, and it lands on today'
   await sheet.getByRole('button', { name: /^add$/i }).click()
   await expect(sheet).toHaveCount(0)
 
-  await expect.poll(() => activeNames(page)).toContain('Ring the plumber')
+  // On top, not at the bottom: what you just added is what you are about to do.
+  await expect.poll(() => activeNames(page)).toEqual(['Ring the plumber', 'Existing daily'])
   const day = await dayView(app)
   expect(notDone(day).find((t) => t.name === 'Ring the plumber')?.planned_date).toBe(day.date)
 })
@@ -2170,10 +2043,8 @@ test('Place today survives the switch to Many, and places every line', async ({ 
   await sheet.getByRole('button', { name: 'Add 2 tasks' }).click()
   await expect(sheet).toHaveCount(0)
 
-  const day = await dayView(app)
-  const names = notDone(day).map((t) => t.name)
-  expect(names).toContain('Milk')
-  expect(names).toContain('Bin day')
+  // On top of today's list, in the order they were typed.
+  await expect.poll(() => activeNames(page)).toEqual(['Milk', 'Bin day'])
 })
 
 test('a daily cadence disables Place today rather than ignoring it', async ({ page, app }) => {

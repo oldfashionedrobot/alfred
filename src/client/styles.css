@@ -743,10 +743,11 @@ select {
   border-radius: var(--radius);
 }
 
-/* During a reorder there is nowhere to swipe to — that edit state is today-only
-   — and a dnd-kit drag inside a snapping scroller is the interaction that cost
-   two wrong fixes in v4. The scrolling is removed rather than debugged. */
-.track[data-locked] {
+/* Locked while a row inside it is being dragged: a dnd-kit drag inside a
+   snapping scroller is the interaction that cost two wrong fixes in v4. The
+   scrolling is removed rather than debugged — and read off the dragged row
+   itself, so there is no drag state to carry up to the track. */
+.track:has(.day-row[data-dragging]) {
   overflow-x: hidden;
   scroll-snap-type: none;
 }

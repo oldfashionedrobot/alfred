@@ -6,6 +6,7 @@ import { completionForPeriod, isOverdue } from './period.ts'
 import { completions, days, moods, tasks, type TaskRow } from './schema.ts'
 import { today, type Viewer } from './today.ts'
 import { loadCurrentCompletions, placementMax } from './views/completions.ts'
+import { parseTaskOrder } from './views/day.ts'
 
 /**
  * Every named command. Commands map 1:1 to gestures in the views.
@@ -395,7 +396,7 @@ async function createTask(
   const category = 'category' in b ? reqTextOrNull(b, 'category') : null
   checkPlacement(now, cadence, planned)
 
-  await db
+  const made = await db
     .insert(tasks)
     .values({
       user_id: userId,
@@ -408,7 +409,10 @@ async function createTask(
       category,
       active: true,
     })
-    .run()
+    .returning({ id: tasks.id })
+
+  // A daily task is on today's list as surely as one placed there.
+  if (cadence === 'day' || planned === now) await putOnTopOfToday(db, userId, now, made)
 }
 
 /** One paste of names creates at most this many tasks. */
@@ -460,7 +464,7 @@ async function createTasks(
   // bites here and the near one still does.
   checkPlacement(now, null, planned)
 
-  await db
+  const made = await db
     .insert(tasks)
     .values(
       names.map((name) => ({
@@ -475,7 +479,39 @@ async function createTasks(
         active: true,
       })),
     )
-    .run()
+    .returning({ id: tasks.id })
+
+  if (planned === now) await putOnTopOfToday(db, userId, now, made)
+}
+
+/**
+ * Puts tasks just created onto the top of today's arrangement.
+ *
+ * Something you have just added to today is the thing you are about to do, and
+ * without this it falls below everything arranged — `sortTasks` sinks what
+ * `task_order` does not list. On a day nobody has arranged the rest stay
+ * unlisted, so they keep their category-then-name order below it.
+ *
+ * Sorted by id because SQLite does not promise RETURNING rows in insertion
+ * order, and autoincrement does: a pasted batch keeps the order it was typed in.
+ *
+ * Not in a transaction with the insert, which libSQL would need a separate
+ * handle for (see `resetOverdue`). If this write fails the task still exists
+ * and sits at the bottom of the list, which is where it would have gone before.
+ */
+async function putOnTopOfToday(
+  db: DB,
+  userId: number,
+  now: ISODate,
+  made: { id: number }[],
+): Promise<void> {
+  const ids = made.map((r) => r.id).sort((a, b) => a - b)
+  const [day] = await db
+    .select({ task_order: days.task_order })
+    .from(days)
+    .where(and(eq(days.user_id, userId), eq(days.date, now)))
+  const order = parseTaskOrder(day?.task_order ?? null) ?? []
+  await upsertDay(db, userId, now, { task_order: JSON.stringify([...ids, ...order]) })
 }
 
 async function updateTask(

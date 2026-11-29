@@ -5,6 +5,7 @@ import type { ISODate } from '../src/shared/types.ts'
 import type { DB } from '../src/server/db.ts'
 import * as schema from '../src/server/schema.ts'
 import { runCommand } from '../src/server/commands.ts'
+import { buildDayView } from '../src/server/views/day.ts'
 import { today } from '../src/server/today.ts'
 import { closeDb, freshDb, type Harness } from './harness.ts'
 
@@ -376,6 +377,60 @@ describe('create_task', () => {
     })
     const [made] = await rows()
     expect(made!.planned_date).toBe(TODAY)
+  })
+})
+
+describe('a new task on today goes to the top of the list', () => {
+  /** A daily task that was already there, written directly so no command orders it. */
+  const existing = async (name: string) => {
+    const [made] = await db
+      .insert(schema.tasks)
+      .values({ user_id: OWNER, name, cadence: 'day', is_baseline: false, active: true })
+      .returning()
+    return made!.id
+  }
+  const todaysNames = async () => (await buildDayView(db, VIEWER)).tasks.map((t) => t.name)
+  const todaysRow = () => db.select().from(schema.days).where(eq(schema.days.user_id, OWNER)).all()
+
+  test('above an arrangement', async () => {
+    const apple = await existing('Apple')
+    const banana = await existing('Banana')
+    await runCommand(db, VIEWER, 'set_task_order', { task_ids: [banana, apple] })
+
+    await runCommand(db, VIEWER, 'create_task', { name: 'Zucchini', planned_date: TODAY })
+    expect(await todaysNames()).toEqual(['Zucchini', 'Banana', 'Apple'])
+  })
+
+  test('on a day nobody arranged, with the rest still by name below it', async () => {
+    await existing('Banana')
+    await existing('Apple')
+
+    await runCommand(db, VIEWER, 'create_task', { name: 'Zucchini', planned_date: TODAY })
+    expect(await todaysNames()).toEqual(['Zucchini', 'Apple', 'Banana'])
+  })
+
+  test('a new daily task too: it is on today without being placed', async () => {
+    await existing('Apple')
+
+    await runCommand(db, VIEWER, 'create_task', { name: 'Zucchini', cadence: 'day' })
+    expect(await todaysNames()).toEqual(['Zucchini', 'Apple'])
+  })
+
+  test('a pasted batch keeps the order it was typed in', async () => {
+    await existing('Apple')
+
+    await runCommand(db, VIEWER, 'create_tasks', {
+      names: ['Zucchini', 'Bread', 'Milk'],
+      planned_date: TODAY,
+    })
+    expect(await todaysNames()).toEqual(['Zucchini', 'Bread', 'Milk', 'Apple'])
+  })
+
+  test('a task not on today leaves the arrangement alone', async () => {
+    await runCommand(db, VIEWER, 'create_task', { name: 'Later', planned_date: TOMORROW })
+    await runCommand(db, VIEWER, 'create_task', { name: 'Someday' })
+    await runCommand(db, VIEWER, 'create_tasks', { names: ['Backlog'] })
+    expect(await todaysRow()).toEqual([])
   })
 })
 

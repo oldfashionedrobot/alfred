@@ -13,7 +13,7 @@ import { DayStrip } from './DayStrip.tsx'
 import { UpcomingPane } from './UpcomingPane.tsx'
 import { CaptureSheet } from './CaptureSheet.tsx'
 import { Sheet } from '../../ui.tsx'
-import { DragBand } from './DragBand.tsx'
+import { DragList, SortableTaskRow } from './DragList.tsx'
 import { Track, usePagedTrack } from './PagedTrack.tsx'
 
 /*
@@ -23,8 +23,7 @@ import { Track, usePagedTrack } from './PagedTrack.tsx'
  * post a named command, refetch and replace wholesale. Nothing derived from a
  * model is held in state, nothing is sorted here — `view.tasks` arrives in
  * render order, one list with done sunk to the bottom. The one exception is
- * `orderIds`, the reorder edit state, which holds a locally rearranged id list
- * until the toggle closes.
+ * `orderIds`, an arrangement just dropped, held until its save lands.
  *
  * Day fetches TWO models: its own and the backlog's. `placeable_dates` rides
  * on DayView exactly so that the picker and the server's 409 on `place` cannot
@@ -58,7 +57,8 @@ export default function Day() {
   const [editingId, setEditingId] = useState<number | null>(null)
   const [pickerFor, setPickerFor] = useState<number | null>(null)
 
-  // The reorder edit state — the one locally held arrangement in the client.
+  // An arrangement just dropped, held until its save lands — the one locally
+  // held arrangement in the client.
   const [orderIds, setOrderIds] = useState<number[] | null>(null)
 
   /*
@@ -206,8 +206,6 @@ export default function Day() {
     return <div className="state">Loading today…</div>
   }
 
-  const reordering = orderIds !== null
-
   /*
    * Where the track sits when a week's panes arrive.
    *
@@ -265,60 +263,28 @@ export default function Day() {
 
   /*
    * What is still to do. `view.tasks` is one list with done sunk to the bottom,
-   * so the three places that still mean "what is left" — the strip's count, the
-   * Reorder button, and the arrangement itself — say so rather than reading a
-   * second array off the wire.
+   * so the strip's count and the drag list say so rather than reading a second
+   * array off the wire.
    */
   const outstanding = view.tasks.filter((t) => !t.is_done)
+  const doneRows = view.tasks.filter((t) => t.is_done)
 
+  /*
+   * The live rows in the order to draw them: a dropped arrangement while its
+   * save is in flight, otherwise the server's. A live row the dropped
+   * arrangement does not hold — one unticked meanwhile — follows it rather than
+   * vanishing until the refetch.
+   */
   const byId = new Map(outstanding.map((t) => [t.id, t]))
-  // In the edit state the locally held arrangement is rendered — and only the
-  // not-done rows are in it, because you arrange what you are doing. Otherwise
-  // the server's order, exactly as given, done last.
-  const rows: DayTask[] = orderIds
-    ? orderIds.flatMap((id) => {
-        const t = byId.get(id)
-        return t ? [t] : []
-      })
-    : view.tasks
-
-  /*
-   * Where the 2px rule between the bands goes: the first non-baseline row, when
-   * something baseline sits above it.
-   *
-   * Found once from the list rather than tested against each row's neighbour.
-   * Done rows sort below every live one and carry a SECOND baseline→rest
-   * transition inside their own block, so marking every transition drew the rule
-   * twice — and excluding done rows to fix that removed it altogether whenever
-   * every plain row happened to be ticked. The boundary is a property of the
-   * list, so it is found as one.
-   */
-  const dividerAt = rows.some((t) => t.is_baseline) ? rows.findIndex((t) => !t.is_baseline) : -1
-
-  // Bands never mix. Rather than guarding a drag that crosses them, each band
-  // is its own drag context — crossing is not something that can be expressed.
-  const bands = {
-    baseline: rows.filter((t) => t.is_baseline),
-    rest: rows.filter((t) => !t.is_baseline),
-  }
-
-  const reorderBand = (band: 'baseline' | 'rest', from: number, to: number) => {
-    const moved = arrayMove(bands[band], from, to).map((t) => t.id)
-    const other = bands[band === 'baseline' ? 'rest' : 'baseline'].map((t) => t.id)
-    setOrderIds(band === 'baseline' ? [...moved, ...other] : [...other, ...moved])
-  }
-
-  /*
-   * Move to top and send to bottom are a drag expressed as a button, so they go
-   * through the same `reorderBand` a drag does — which is what keeps them inside
-   * the row's own band. Bands never mix, and neither end of a band is the end of
-   * the list.
-   */
-  const moveWithinBand = (band: 'baseline' | 'rest', id: number, to: 'top' | 'bottom') => {
-    const from = bands[band].findIndex((t) => t.id === id)
-    if (from < 0) return
-    reorderBand(band, from, to === 'top' ? 0 : bands[band].length - 1)
-  }
+  const live: DayTask[] = orderIds
+    ? [
+        ...orderIds.flatMap((id) => {
+          const t = byId.get(id)
+          return t ? [t] : []
+        }),
+        ...outstanding.filter((t) => !orderIds.includes(t.id)),
+      ]
+    : outstanding
 
   const maxFor = (cadence: Cadence | null): ISODate | null =>
     placementMaxFor(view.placement, view.placeable_dates, cadence)
@@ -355,27 +321,41 @@ export default function Day() {
     return want === undefined ? task : { ...task, is_done: want }
   }
 
-  const toggleReorder = async () => {
-    if (!reordering) {
-      setPickerFor(null)
-      setOrderIds(outstanding.map((t) => t.id))
-      return
-    }
-    /*
-     * The saved order is the whole rendered list: the rearranged rows, then the
-     * done ones after them. Sending only the not-done half would drop every done
-     * task's id, and `sortTasks` positions the done band by the same
-     * `task_order` — so a task ticked and then unticked would stop returning to
-     * where it was. It lands at the end of the arrangement instead, which is the
-     * honest reading of "the list as you last arranged it".
-     *
-     * Cleared only once the write has landed: clearing first threw the
-     * arrangement away on failure, silently (D5).
-     */
-    const doneIds = view.tasks.filter((t) => t.is_done).map((t) => t.id)
-    const task_ids = [...(orderIds ?? []), ...doneIds]
-    if (await run('set_task_order', { task_ids })) setOrderIds(null)
+  /*
+   * A drop saves itself. The arrangement is held until the refetch lands, so
+   * the row stays where it was dropped instead of snapping back for a round
+   * trip; if the save fails it does snap back, and the notice says why.
+   *
+   * The saved order is the whole list: the live rows as arranged, then the done
+   * ones. Sending only the live half would drop every done task's id, and
+   * `sortTasks` positions the done band by the same `task_order` — so a task
+   * ticked and then unticked would stop returning to where it was.
+   */
+  const move = async (from: number, to: number) => {
+    const arranged = arrayMove(live, from, to).map((t) => t.id)
+    setOrderIds(arranged)
+    await run('set_task_order', { task_ids: [...arranged, ...doneRows.map((t) => t.id)] })
+    setOrderIds(null)
   }
+
+  /** What every row on today's list is handed, draggable or not. */
+  const rowProps = (task: DayTask) => ({
+    task: asShown(task),
+    today: view.date,
+    busy,
+    onComplete: () => toggleDone(task),
+    onUncomplete: () => toggleDone(task),
+    onUnplan: () => run('unplan', { task_id: task.id }),
+    placeable: view.placeable_dates,
+    placeableMax: maxFor(task.cadence),
+    onEdit: () => setEditingId(task.id),
+    pickerOpen: pickerFor === task.id,
+    onOpenPicker: () => setPickerFor(task.id),
+    onClosePicker: () => setPickerFor(null),
+    onPlace: async (date: ISODate) => {
+      if (await run('place', { task_id: task.id, date })) setPickerFor(null)
+    },
+  })
 
   return (
     <div className="day-root" aria-busy={busy}>
@@ -388,7 +368,7 @@ export default function Day() {
         <MoodButton
           mood={view.mood}
           moods={view.moods}
-          disabled={busy || reordering}
+          disabled={busy}
           onClick={() => setMoodOpen(true)}
         />
       </header>
@@ -422,17 +402,12 @@ export default function Day() {
         onNext={() => stepPane(1)}
         canPrev={days.index > 0 || laterWeek}
         canNext={days.index < view.panes.length - 1 || moreAhead}
-        disabled={busy || reordering}
+        disabled={busy}
       />
 
-      {/* Today first, then one pane per day through Saturday. The scrolling,
-          the snapping and the freeze during a reorder all live in `Track`. */}
-      <Track
-        label="This week, day by day"
-        locked={reordering}
-        trackRef={days.trackRef}
-        onScroll={days.onScroll}
-      >
+      {/* Today first, then one pane per day through Saturday. The scrolling and
+          the snapping live in `Track`; it locks itself while a row is dragged. */}
+      <Track label="This week, day by day" trackRef={days.trackRef} onScroll={days.onScroll}>
         {/* Today's pane exists only in the week that contains today. Paging
             forward leaves it behind, which is what keeps "only today can be
             ticked" true without a flag anywhere. */}
@@ -457,64 +432,32 @@ export default function Day() {
                       setCaptureToday(true)
                       setCapturing(true)
                     }}
-                    disabled={busy || reordering}
+                    disabled={busy}
                   >
                     Add task
-                  </button>
-                  <button
-                    className="btn btn--small btn--quiet"
-                    aria-pressed={reordering}
-                    onClick={toggleReorder}
-                    disabled={busy || outstanding.length === 0}
-                  >
-                    {reordering ? 'Done reordering' : 'Reorder'}
                   </button>
                 </div>
               </div>
 
-              {rows.length === 0 ? (
+              {view.tasks.length === 0 ? (
                 <p className="day-empty">Nothing on today's list.</p>
-              ) : reordering ? (
-                <>
-                  <p className="day-hint">Drag to rearrange. Baseline tasks stay above the rest.</p>
-                  {(['baseline', 'rest'] as const).map((band) =>
-                    bands[band].length === 0 ? null : (
-                      <DragBand
-                        key={band}
-                        tasks={bands[band]}
-                        onReorder={(from, to) => reorderBand(band, from, to)}
-                        onMoveToTop={(id) => moveWithinBand(band, id, 'top')}
-                        onMoveToBottom={(id) => moveWithinBand(band, id, 'bottom')}
-                      />
-                    ),
-                  )}
-                </>
               ) : (
-                <ul className="day-list">
-                  {rows.map((task, i) => {
-                    return (
+                <DragList ids={live.map((t) => t.id)} disabled={busy} onMove={move}>
+                  <ul className="day-list">
+                    {live.map((task) => (
+                      <SortableTaskRow key={task.id} {...rowProps(task)} />
+                    ))}
+                    {/* Done rows are not arranged — they sink, and keep the
+                        order they had — so their grip slot is empty. */}
+                    {doneRows.map((task) => (
                       <TaskRow
                         key={task.id}
-                        task={asShown(task)}
-                        today={view.date}
-                        bandStart={i === dividerAt}
-                        busy={busy}
-                        onComplete={() => toggleDone(task)}
-                        onUncomplete={() => toggleDone(task)}
-                        onUnplan={() => run('unplan', { task_id: task.id })}
-                        placeable={view.placeable_dates}
-                        placeableMax={maxFor(task.cadence)}
-                        onEdit={() => setEditingId(task.id)}
-                        pickerOpen={pickerFor === task.id}
-                        onOpenPicker={() => setPickerFor(task.id)}
-                        onClosePicker={() => setPickerFor(null)}
-                        onPlace={async (date) => {
-                          if (await run('place', { task_id: task.id, date })) setPickerFor(null)
-                        }}
+                        {...rowProps(task)}
+                        grip={<span className="day-row-grip" aria-hidden="true" />}
                       />
-                    )
-                  })}
-                </ul>
+                    ))}
+                  </ul>
+                </DragList>
               )}
             </section>
 
@@ -555,17 +498,14 @@ export default function Day() {
         view={todo}
         onChanged={refresh}
         onError={(e: unknown) => setNotice({ tone: 'error', text: errorText(e) })}
-        busy={busy || reordering}
+        busy={busy}
       />
 
       {moodOpen && (
         <Sheet title="Mood and log" onClose={() => setMoodOpen(false)}>
           <MoodAndLog
             view={view}
-            // Frozen during a reorder: a mood tap refetches, and the id list would
-            // then be reconciled against a new model by dropping rows (D7). The
-            // button that opens this is frozen for the same reason.
-            disabled={busy || reordering}
+            disabled={busy}
             onSetMood={(slug) => run('set_mood', { slug })}
             onSetLog={(text) => run('set_log', { text })}
           />
@@ -618,7 +558,7 @@ export default function Day() {
         <TaskEditor
           task={editing}
           categories={todo?.categories ?? []}
-          locked={busy || reordering}
+          locked={busy}
           today={view.date}
           placeable={view.placeable_dates}
           placeableMax={maxFor(editing.cadence)}

@@ -45,7 +45,7 @@ Five tables.
 | `id` | integer, autoincrement |
 | `user_id` | owner. Indexed. Every query filters on it. |
 | `name` | text |
-| `is_baseline` | boolean. Sorts above everything else. |
+| `is_baseline` | boolean. A mark on the row — weight, tint, and the colour below. Not a position. |
 | `cadence` | `day` \| `week` \| `month` \| `quarter` \| `year`, or **null for a one-off** |
 | `planned_date` | `YYYY-MM-DD`, or null. The day this is placed on. |
 | `color` | `#rrggbb`, or null. Rendered only for baseline tasks. |
@@ -124,15 +124,20 @@ edited.
 **Ordering** is two functions, deliberately not one.
 
 `sortTasks` orders the To do list: **done** last whatever else is true of it,
-then baseline, then the day's own arrangement from `days.task_order`, then
-category (uncategorised last), then name. Done outranks baseline because a
-struck-through row at the top is not what "the bare minimum to function" should
-look like.
+then the day's own arrangement from `days.task_order`, then category
+(uncategorised last), then name. Anything the arrangement does not list falls
+below everything it does.
 
-`byBand` orders a backlog group: overdue, placed, unplaced, done — then baseline,
-category, name. It has bands the To do list does not want and no `task_order`,
-which is the whole point of the other one. Folding them would produce one
-function taking flags to switch off half of itself.
+`byBand` orders a backlog group: overdue, placed, unplaced, done — then category,
+name. It has bands the To do list does not want and no `task_order`, which is the
+whole point of the other one. Folding them would produce one function taking
+flags to switch off half of itself. The category-then-name tail is the one thing
+they share, as `byCategoryName`, which also orders the Tracker's columns.
+
+**Baseline decides no position, anywhere** — not on today's list, the panes, the
+Backlog or the Tracker. Until v17 it was a band above everything else; its tint
+and weight already set it apart, and a band meant a baseline task could never be
+dragged below anything.
 
 **Today** is `today(zone)` in `src/server/today.ts`, the only place a date is read
 from the clock. It takes the viewer's timezone.
@@ -276,7 +281,7 @@ src/client/
   styles.css         tokens and primitives, including .track and .pane
   icons/             generated favicons
   views/
-    day/             Day.tsx, TaskRow, DayStrip, GroupStrip, PagedTrack, UpcomingPane, CaptureSheet, DragBand, MoodAndLog
+    day/             Day.tsx, TaskRow, DayStrip, GroupStrip, PagedTrack, UpcomingPane, CaptureSheet, DragList, MoodAndLog
     Todo.tsx         the Backlog track
     History.tsx      the Tracker grid
     Login.tsx        the signed-out surface
@@ -351,7 +356,7 @@ the point of the rule is that you can count them:
 
 | | |
 |---|---|
-| `orderIds` | Day.tsx — the reorder edit state, a locally rearranged id list |
+| `orderIds` | Day.tsx — an arrangement just dropped, held until its save lands |
 | `intent` | Day.tsx, Todo.tsx, History.tsx — the done state asked for, until the model agrees |
 
 Two kinds, four instances. It said "exactly two" until v16 gave the Tracker its
@@ -363,16 +368,29 @@ refetch everywhere except the Tracker, which says why below.
 Commands for one row are **ordered**: two taps send two commands, and unordered
 they race, so an `uncomplete` can land before the `complete` it was undoing.
 
-A row shows a tick, a name, a left stripe (border grey, overdue colour, or a
-baseline task's own colour), and an Edit button. Overdue and future rows also
-offer a day picker and an unplan.
+A row shows a drag grip, a tick, a name, a left stripe (border grey, overdue
+colour, or a baseline task's own colour), and an Edit button. Overdue and future
+rows also offer a day picker and an unplan. A done row keeps an empty grip slot,
+so the ticks line up; a future pane's rows have none.
 
-Reorder is a modal state holding a locally rearranged id list; drags cannot cross
-the baseline boundary because each band is its own drag context. Move to top and
-send to bottom go through the same reorder a drag does, so they obey the bands
-for free. The saved order is the whole rendered list, done ids included — sending
-only the live half would drop their positions, since `sortTasks` arranges the
-done band by the same `task_order`.
+**Rows are dragged by their grip, at any time.** There is no Reorder mode. The
+grip is the only drag handle — the row itself carries a tick, an edit button and
+the swipe to the next pane — and the keyboard drives the same drag: Space lifts,
+arrows move, Space drops. A drop saves itself with `set_task_order`; the
+arrangement is held in `orderIds` until the refetch lands, so the row does not
+snap back for a round trip, and if the save fails it does snap back with a
+notice. Grips are disabled while a command is in flight, like every other row
+control, and the week track is locked while a drag is in progress.
+
+The saved order is the whole list, done ids included — sending only the live half
+would drop their positions, since `sortTasks` arranges the done band by the same
+`task_order`.
+
+**Something new on today goes to the top.** `create_task` and `create_tasks` put
+the ids they create at the front of today's `task_order` when the task lands on
+today's list — placed today, or daily. A pasted batch keeps its typed order. A
+task moved onto today from the backlog with the day picker does not: that is not
+new, and it falls below the arrangement as it always has.
 
 The mood and the log sit behind a button on the date heading that wears the
 selected mood. They are a once-a-day gesture and were taking permanent space on a
@@ -446,10 +464,10 @@ the device's guess would hide the mismatch the form exists to fix.
 | `tests/auth.test.ts` | claiming an invitation, and changing your own zone or password |
 | `tests/harness.ts` | a temporary migrated database per test |
 
-`bun test` runs 234. Each suite names its own timezone rather than inheriting the
+`bun test` runs 231. Each suite names its own timezone rather than inheriting the
 process's.
 
-Playwright runs 636 across four projects — `mobile` and `desktop` on Chrome,
+Playwright runs 620 across four projects — `mobile` and `desktop` on Chrome,
 `mobile-webkit` and `desktop-webkit` on WebKit. Every test gets its own server
 process and its own database file; the fixture signs in over HTTP. WebKit cannot
 run on macOS 14, so `bun run e2e` is Chrome only and `bun run e2e:docker` runs
@@ -465,14 +483,12 @@ path is what most people get.
 **Coverage still moves with the weekday**, because both suites run against the
 real `today()` — but far less than it did. `views.test.ts` gates six tests on what
 day it is, down from twelve: a builder that takes a week can be handed a future
-one outright instead of waiting for the calendar. `day.spec.ts` gates four, down
+one outright instead of waiting for the calendar. `day.spec.ts` gates three, down
 from eight.
 
 The gates that remain are the ones paging cannot supply: a day EARLIER this week,
-which forward paging never reaches; the strip carrying today's mark and the
-showing mark at once, which needs today and another day in one week; and
-reordering, which is today-only, so proving the track is frozen needs today's
-pane and somewhere it is refusing to go.
+which forward paging never reaches; and the strip carrying today's mark and the
+showing mark at once, which needs today and another day in one week.
 
 A note on what the browser suite can and cannot see. It addresses roles and
 accessible names, which is why the backlog strip shipped with no CSS at all —

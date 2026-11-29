@@ -243,8 +243,11 @@ function toDayTask(
   }
 }
 
-/** days.task_order is stored opaquely; anything unreadable is simply no order. */
-function parseTaskOrder(raw: string | null): number[] | null {
+/**
+ * days.task_order is stored opaquely; anything unreadable is simply no order.
+ * Exported for the create commands, which read it to put a new task on top.
+ */
+export function parseTaskOrder(raw: string | null): number[] | null {
   if (raw === null) return null
   try {
     const parsed: unknown = JSON.parse(raw)

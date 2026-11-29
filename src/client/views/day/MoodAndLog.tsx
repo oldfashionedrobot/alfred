@@ -29,12 +29,7 @@ export function MoodButton({
   /** The selected slug. Resolved against `moods` here, so the caller passes the model. */
   mood: string | null
   moods: Mood[]
-  /**
-   * Frozen during a reorder, exactly as the controls inside the sheet are: a
-   * mood tap refetches, and the locally held id list is then reconciled against
-   * a new model by dropping rows (D7). Opening the sheet is the first half of
-   * that gesture, so it is the first thing to freeze.
-   */
+  /** While a command is in flight, as every other control is. */
   disabled: boolean
   onClick: () => void
 }) {

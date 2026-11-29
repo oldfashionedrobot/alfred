@@ -36,7 +36,6 @@ export function TaskName({ task }: { task: DayTask }) {
 export function TaskRow({
   task,
   today,
-  bandStart,
   busy,
   onComplete,
   onUncomplete,
@@ -49,10 +48,11 @@ export function TaskRow({
   onPlace,
   onEdit,
   future = false,
+  grip,
+  drag,
 }: {
   task: DayTask
   today: ISODate
-  bandStart: boolean
   busy: boolean
   onComplete: () => void
   /**
@@ -78,6 +78,14 @@ export function TaskRow({
   onPlace: (date: ISODate) => void
   /** On a future pane. Nothing writes to a date that is not today. */
   future?: boolean
+  /**
+   * The leading slot on today's list: a drag grip on a live row, an empty one
+   * on a done row so the ticks still line up. Absent on a future pane, which
+   * has no arrangement to drag within.
+   */
+  grip?: ReactNode
+  /** dnd-kit's hold on the row, from `SortableTaskRow`. */
+  drag?: { ref: (el: HTMLElement | null) => void; style: CSSProperties; dragging: boolean }
 }) {
   const overdue = task.state === 'overdue'
   // Overdue and future ask the SAME question — which day does this belong on? —
@@ -92,7 +100,6 @@ export function TaskRow({
   const cls = [
     'day-row',
     task.is_baseline ? 'day-row--baseline' : '',
-    bandStart ? 'day-row--band-start' : '',
     overdue ? 'day-row--overdue' : '',
     task.is_done ? 'day-row--done' : '',
   ]
@@ -101,12 +108,18 @@ export function TaskRow({
 
   return (
     <li
+      ref={drag?.ref}
       className={cls}
       data-overdue={overdue ? '' : undefined}
       data-colour={colour ? '' : undefined}
-      style={colour ? ({ '--task-colour': colour } as CSSProperties) : undefined}
+      data-dragging={drag?.dragging || undefined}
+      style={{
+        ...drag?.style,
+        ...(colour ? ({ '--task-colour': colour } as CSSProperties) : {}),
+      }}
     >
       <div className="day-row-main">
+        {grip}
         {/* Disabled on a future pane, where `Tick` renders a static box with no
             checkbox role at all — so it is not merely unclickable, it is not a
             control. Same shape, no affordance. */}

@@ -360,33 +360,30 @@ describe('buildDayView', () => {
     expect((await buildHistoryView(db, VIEWER, {})).columns).toEqual([])
   })
 
-  test('baseline is the top band and names are alphabetical within a band', async () => {
+  test('names are alphabetical, baseline included', async () => {
     await addTask({ name: 'Apple', cadence: 'day' })
     await addTask({ name: 'Banana', cadence: 'day' })
     await addTask({ name: 'Zebra', cadence: 'day', is_baseline: true })
 
-    expect(names((await buildDayView(db, VIEWER)).tasks)).toEqual(['Zebra', 'Apple', 'Banana'])
+    expect(names((await buildDayView(db, VIEWER)).tasks)).toEqual(['Apple', 'Banana', 'Zebra'])
   })
 
-  test('days.task_order is respected, and never moves a task across the baseline band', async () => {
+  test('days.task_order is respected, and an unlisted baseline task falls below it', async () => {
     const apple = await addTask({ name: 'Apple', cadence: 'day' })
     const banana = await addTask({ name: 'Banana', cadence: 'day' })
-    await addTask({ name: 'Zebra', cadence: 'day', is_baseline: true })
-    // Zebra is listed last but is baseline, so it still leads.
+    await addTask({ name: 'Aardvark', cadence: 'day', is_baseline: true })
     await setDay(TODAY, { task_order: [banana, apple] })
 
-    expect(names((await buildDayView(db, VIEWER)).tasks)).toEqual(['Zebra', 'Banana', 'Apple'])
+    expect(names((await buildDayView(db, VIEWER)).tasks)).toEqual(['Banana', 'Apple', 'Aardvark'])
   })
 
   test('done rows sink to the bottom of the one list, baseline included', async () => {
     await addTask({ name: 'Apple', cadence: 'day', done_on: [TODAY] })
     await addTask({ name: 'Banana', cadence: 'day' })
-    await addTask({ name: 'Zebra', cadence: 'day', is_baseline: true, done_on: [TODAY] })
+    await addTask({ name: 'Aardvark', cadence: 'day', is_baseline: true, done_on: [TODAY] })
 
     const view = await buildDayView(db, VIEWER)
-    // Zebra is baseline and would lead the list, but it is ticked: done outranks
-    // baseline, and baseline then leads inside the done band.
-    expect(names(view.tasks)).toEqual(['Banana', 'Zebra', 'Apple'])
+    expect(names(view.tasks)).toEqual(['Banana', 'Aardvark', 'Apple'])
     expect(view.tasks.map((t) => t.is_done)).toEqual([false, true, true])
   })
 
@@ -665,14 +662,14 @@ describe('DayView.upcoming', () => {
     expect(pane.tasks.map((t) => t.name)).toEqual(['Change the filter'])
   })
 
-  test('a pane is sorted baseline first, then by name', async () => {
+  test('a pane is sorted by name, baseline included', async () => {
     await addTask({ name: 'Zebra', cadence: null, planned_date: LATER_DAY })
     await addTask({ name: 'Apple', cadence: null, planned_date: LATER_DAY })
     await addTask({ name: 'Middle', cadence: null, planned_date: LATER_DAY, is_baseline: true })
 
     const view = await buildDayView(db, VIEWER, LATER_DAY)
     const pane = view.upcoming.find((u) => u.date === LATER_DAY)!
-    expect(pane.tasks.map((t) => t.name)).toEqual(['Middle', 'Apple', 'Zebra'])
+    expect(pane.tasks.map((t) => t.name)).toEqual(['Apple', 'Middle', 'Zebra'])
   })
 
   test('colour is carried on a future row, baseline only', async () => {
@@ -1022,8 +1019,8 @@ describe('buildHistoryView', () => {
     await addTask({ name: 'Archived', cadence: 'day', active: false })
 
     expect((await buildHistoryView(db, VIEWER, {})).columns.map((c) => c.name)).toEqual([
-      'Zebra',
       'Apple',
+      'Zebra',
     ])
   })
 
@@ -1116,7 +1113,7 @@ describe('todo — rolled-over placements', () => {
 
 // ---------------------------------------------------------------------------
 // Category — ordering inside a To do group.
-// The full rule is: band → baseline → category (uncategorised last) → name.
+// The full rule is: band → category (uncategorised last) → name.
 // ---------------------------------------------------------------------------
 
 describe('todo — categories', () => {
@@ -1139,13 +1136,11 @@ describe('todo — categories', () => {
     expect(await names('day')).toEqual(['Zzz filed', 'Aaa loose end'])
   })
 
-  test('baseline outranks category: it leads the group, above every heading', async () => {
-    // The baseline task is in a category that would otherwise sort LAST, and has
-    // a name that would otherwise sort last too — so only the flag can lift it.
+  test('baseline does not outrank category', async () => {
     await addTask({ name: 'Zzz vital', cadence: 'day', is_baseline: true, category: 'Zebra' })
     await addTask({ name: 'Aaa chore', cadence: 'day', category: 'Admin' })
 
-    expect(await names('day')).toEqual(['Zzz vital', 'Aaa chore'])
+    expect(await names('day')).toEqual(['Aaa chore', 'Zzz vital'])
   })
 
   test('done still sinks, below every category', async () => {
@@ -1186,16 +1181,16 @@ describe('todo — categories', () => {
 // ---------------------------------------------------------------------------
 
 describe('history — columns and log', () => {
-  test('columns order by baseline, then category, then name — as the panel does', async () => {
-    // Alphabetically: Aardvark < Brush < Dishes < Zzz. By the real rule the
-    // baseline task leads despite its name, then Dog, then House, then none.
+  test('columns order by category, then name — as the panel does', async () => {
+    // Alphabetically: Aardvark < Brush < Dishes < Zzz. By the real rule Dog
+    // leads, then House, then Zebra — baseline lifts nothing — then none.
     await addTask({ name: 'Zzz vital', cadence: 'day', is_baseline: true, category: 'Zebra' })
     await addTask({ name: 'Aardvark chore', cadence: 'day', category: 'House' })
     await addTask({ name: 'Brush Ringo', cadence: 'day', category: 'Dog' })
     await addTask({ name: 'Dishes', cadence: 'day' })
 
     const names = (await buildHistoryView(db, VIEWER, {})).columns.map((c) => c.name)
-    expect(names).toEqual(['Zzz vital', 'Brush Ringo', 'Aardvark chore', 'Dishes'])
+    expect(names).toEqual(['Brush Ringo', 'Aardvark chore', 'Zzz vital', 'Dishes'])
 
     // And the panel agrees — one comparator, so they cannot drift apart.
     const panel = groupFor(await buildTodoView(db, VIEWER), 'day').tasks.map((t) => t.name)
