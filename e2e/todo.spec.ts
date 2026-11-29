@@ -613,9 +613,9 @@ test('uncategorised rows sort last, whatever their name', async ({ page, app }) 
   expect(todo.categories).toEqual(['House'])
 })
 
-test('a baseline task sorts above every category', async ({ page, app }) => {
-  // The baseline task carries a category that would sort LAST and a name that
-  // would sort last too, so only the flag can lift it.
+test('a baseline task sorts by its category like any other', async ({ page, app }) => {
+  // The baseline task carries a category that sorts last among the filed ones,
+  // and the flag no longer lifts it.
   await createTask(app, {
     name: 'Zzz vital',
     cadence: 'day',
@@ -630,7 +630,7 @@ test('a baseline task sorts above every category', async ({ page, app }) => {
 
   await expect
     .poll(() => listing(group(periodic, 'Daily')))
-    .toEqual(['Zzz vital', 'Aardvark admin', 'Dishes'])
+    .toEqual(['Aardvark admin', 'Zzz vital', 'Dishes'])
 })
 
 test('the editor suggests the categories already in use', async ({ page, app }) => {
@@ -1225,7 +1225,23 @@ test('a weekly task is placeable inside its week and nowhere else', async ({ pag
   expect(await placeVia(app, id, saturday)).toBe(200)
 })
 
+/*
+ * The picker's date field exists only when the range reaches past this week's
+ * chips. In the last week of a month a monthly task's range ends inside the
+ * week, so there is no field to test — the same kind of calendar gate the day
+ * suite applies for the weekday.
+ */
+async function skipInTheLastWeekOfAMonth(app: App): Promise<void> {
+  const todo = await fetchTodo(app)
+  const monthMax = todo.placement.find((p) => p.cadence === 'month')!.max!
+  test.skip(
+    monthMax <= todo.placeable_dates[todo.placeable_dates.length - 1]!,
+    'the month ends inside this week, so the picker has no date field',
+  )
+}
+
 test('a monthly task reaches the end of its month', async ({ page, app }) => {
+  await skipInTheLastWeekOfAMonth(app)
   app.seed.task({ name: 'Descale the kettle', cadence: 'month' })
   const todo = await fetchTodo(app)
   const range = todo.placement.find((p) => p.cadence === 'month')!
@@ -1279,6 +1295,7 @@ test('a placement beyond the period is refused, not silently swallowed', async (
 })
 
 test('the date field refuses a date outside the range it advertises', async ({ page, app }) => {
+  await skipInTheLastWeekOfAMonth(app)
   const id = app.seed.task({ name: 'Descale the kettle', cadence: 'month' })
   const todo = await fetchTodo(app)
   const max = todo.placement.find((p) => p.cadence === 'month')!.max!
@@ -1302,6 +1319,7 @@ test('the date field refuses a date outside the range it advertises', async ({ p
 })
 
 test('using the date field does not dismiss the picker', async ({ page, app }) => {
+  await skipInTheLastWeekOfAMonth(app)
   app.seed.task({ name: 'Descale the kettle', cadence: 'month' })
 
   await page.goto(app.url)

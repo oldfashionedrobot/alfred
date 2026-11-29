@@ -84,8 +84,7 @@
   filter: none;
 }
 
-/* Frozen while the list is being reordered — a refetch mid-arrangement is how
-   rows used to go missing. */
+/* Disabled while a command is in flight. */
 .day-glyph:disabled,
 .day-log-collapsed:disabled {
   cursor: default;
@@ -154,6 +153,12 @@
   overflow: hidden;
 }
 
+/* Opaque, so a row being dragged covers the ones it passes over. Declared
+   before the baseline and overdue fills, which override it. */
+.day-row {
+  background-color: var(--surface);
+}
+
 .day-row + .day-row {
   border-top: 1px solid var(--border);
 }
@@ -185,16 +190,12 @@
   margin-block: var(--gap-2);
 }
 
-/* Baseline band: a quiet tint, not a heading. The server has already sorted
-   these to the top; the boundary is read off is_baseline, never re-grouped. */
+/* Baseline: a quiet tint, not a position. Since v17 a baseline task sorts like
+   any other, and the tint and weight are what still pick it out. */
 .day-row--baseline {
   /* background-color, not the shorthand: the shorthand would reset the
      background-image that draws the cadence stripe. */
   background-color: color-mix(in srgb, var(--accent-soft) 42%, var(--surface));
-}
-
-.day-row--band-start {
-  border-top: 2px solid var(--border);
 }
 
 /* Overdue means "needs a new day", not "you failed": a warm edge and a plain
@@ -202,18 +203,6 @@
 .day-row--overdue {
   background: color-mix(in srgb, var(--overdue-soft) 70%, var(--surface));
   box-shadow: inset 3px 0 0 var(--overdue);
-}
-
-.day-row--reordering {
-  background-color: color-mix(in srgb, var(--surface-2) 70%, var(--surface));
-}
-
-.day-row-grip {
-  flex: 0 0 auto;
-  width: var(--tap);
-  display: grid;
-  place-items: center;
-  color: var(--text-dim);
 }
 
 .day-name {
@@ -265,20 +254,6 @@
 }
 
 /* .picker brings its own vertical rhythm; this only indents it. */
-/* The two reorder buttons. This rule is the old `.day-move`, which had been
-   dead since the control it styled was removed — revived under the name the
-   markup now uses rather than written again beside it.
-
-   align-items: center is load-bearing: `.day-row-main` is align-items: stretch,
-   which would otherwise stretch a 44px button to the row's full height. */
-.day-row-move {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: var(--gap-1);
-  padding-right: var(--gap-1);
-}
-
 /* The button on the date heading that opens the mood and log sheet. It wears the
    selected mood, so the glyph is content rather than decoration and is sized to
    be read at a glance. */
@@ -323,33 +298,36 @@
 
 /* --- drag reordering ------------------------------------------------------ */
 
-.day-list--reorder {
-  touch-action: none; /* the row is the drag handle; the browser must not pan it */
-}
-
-.day-row--reordering {
-  cursor: grab;
-  background-color: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  margin-bottom: var(--gap-1);
-}
-
-.day-row--reordering[data-dragging] {
-  cursor: grabbing;
-  z-index: 1;
-  box-shadow: var(--shadow);
-  opacity: 0.9;
-}
-
+/* The grip on a live row, and the empty slot of the same width on a done one,
+   so every tick on today's list lines up. */
 .day-row-grip {
   flex: none;
   width: var(--tap);
-  min-height: var(--tap);
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
   color: var(--text-dim);
+  font-size: 1.1rem;
+}
+
+button.day-row-grip {
+  cursor: grab;
+  /* The grip is the drag handle: the browser must not take a touch on it as a
+     scroll, of the page or of the week track. */
+  touch-action: none;
+}
+
+.day-row[data-dragging] {
+  position: relative;
+  z-index: 1;
+  box-shadow: var(--shadow);
+}
+
+.day-row[data-dragging] .day-row-grip {
+  cursor: grabbing;
 }
 
 /* --- the week track ------------------------------------------------------

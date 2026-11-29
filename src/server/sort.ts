@@ -5,17 +5,16 @@ import type { TaskRow } from './schema.ts'
  * model arrives already ordered and the client renders it as given.
  *
  *   is_done      -> a done task sinks, whatever else is true of it
- *   is_baseline  -> bands never mix; that is what the baseline flag means
  *   taskOrder    -> the manual arrangement, where one exists
  *   category     -> uncategorised last
  *   name
  *
  * Anything not listed in taskOrder falls below everything that is.
  *
- * DONE OUTRANKS BASELINE, and not for the first time: `byBand` in
- * views/todo.ts already sinks a done baseline task below live ones, because a
- * struck-through row at the top is not what "the bare minimum to function"
- * should look like. Same argument here, so the same order.
+ * Baseline is not on that list. Since v17 it is a mark on the row — its tint,
+ * its weight and its colour — and not a position: the mark already separates
+ * it, and a band that hoisted it past the arrangement meant a baseline task
+ * could never be dragged below anything.
  *
  * Called ONCE PER LIST since v15. Day's done rows sit at the bottom of the same
  * array rather than in a second one sorted separately, and `days.task_order`
@@ -28,7 +27,7 @@ import type { TaskRow } from './schema.ts'
  * Must not mutate the input.
  */
 export function sortTasks<
-  T extends Pick<TaskRow, 'id' | 'name' | 'is_baseline' | 'category'> & { is_done: boolean },
+  T extends Pick<TaskRow, 'id' | 'name' | 'category'> & { is_done: boolean },
 >(tasks: T[], taskOrder: number[] | null): T[] {
   // Ids in taskOrder that match nothing shown today are simply never looked up
   // — the order is disposable and tolerant of stale ids.
@@ -41,7 +40,6 @@ export function sortTasks<
 
   return [...tasks].sort((a, b) => {
     if (a.is_done !== b.is_done) return a.is_done ? 1 : -1
-    if (a.is_baseline !== b.is_baseline) return a.is_baseline ? -1 : 1
 
     const pa = position.get(a.id)
     const pb = position.get(b.id)
@@ -49,29 +47,26 @@ export function sortTasks<
     // Anything unlisted falls below everything listed.
     if (pa !== undefined) return -1
     if (pb !== undefined) return 1
-    // Both bands above are settled by the time we get here, so this contributes
-    // only its category-then-name tail — the same tail the panel and History
-    // sort by, rather than a second copy of it.
-    return byBaselineCategoryName(a, b)
+    // The same category-then-name tail the Backlog and History sort by, rather
+    // than a second copy of it.
+    return byCategoryName(a, b)
   })
 }
 
 /**
- * Baseline first, then category (uncategorised last), then name.
+ * Category (uncategorised last), then name.
  *
- * The tie-break shared by Day's list, the To do panel and History's columns. It
- * is NOT `sortTasks` — there is no `days.task_order` here, and baseline
- * outranks category deliberately.
+ * The tie-break shared by Day's list, the Backlog's groups and History's
+ * columns. It is NOT `sortTasks` — there is no `days.task_order` here.
  *
  * One implementation because two screens show the same tasks in what should be
- * the same order: a column in the grid and a row in the panel are the same
+ * the same order: a column in the grid and a row in the backlog are the same
  * thing seen twice, and finding them ordered differently reads as a bug.
  */
-export function byBaselineCategoryName(
-  a: Pick<TaskRow, 'name' | 'is_baseline' | 'category'>,
-  b: Pick<TaskRow, 'name' | 'is_baseline' | 'category'>,
+export function byCategoryName(
+  a: Pick<TaskRow, 'name' | 'category'>,
+  b: Pick<TaskRow, 'name' | 'category'>,
 ): number {
-  if (a.is_baseline !== b.is_baseline) return a.is_baseline ? -1 : 1
   if (a.category !== b.category) {
     if (a.category === null) return 1
     if (b.category === null) return -1

@@ -107,20 +107,12 @@ export function usePagedTrack(): {
  */
 export function Track({
   label,
-  locked,
   trackRef,
   onScroll,
   children,
 }: {
   /** Names the scroll region — "This week, day by day", "Backlog groups". */
   label: string
-  /**
-   * Freezes the scrolling outright, for a reorder. That edit state is today-only
-   * so there is nowhere to swipe to, and a dnd-kit drag inside a snapping
-   * scroller is the interaction that cost two wrong fixes in v4 — the scrolling
-   * is removed rather than debugged.
-   */
-  locked?: boolean
   trackRef: RefObject<HTMLDivElement | null>
   onScroll: (e: UIEvent<HTMLDivElement>) => void
   children: ReactNode
@@ -133,7 +125,6 @@ export function Track({
       tabIndex={0}
       role="region"
       aria-label={label}
-      data-locked={locked || undefined}
     >
       {children}
     </div>
