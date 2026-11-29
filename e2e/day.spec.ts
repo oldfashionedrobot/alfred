@@ -1403,16 +1403,31 @@ const nextWeekSameDay = (app: App): string => addDays(app.today, 7)
 async function pageToPane(page: Page, date: string): Promise<void> {
   const pane = paneFor(page, date)
   const next = page.getByRole('button', { name: 'Next day' })
+  const showingDay = () => strip(page).locator('[aria-current="true"]').getAttribute('aria-label')
 
   for (let i = 0; i < 12; i++) {
-    const showing =
-      (await pane.count()) > 0 &&
-      (await pane.evaluate((el) => {
-        const r = el.getBoundingClientRect()
-        return r.left > -2 && r.right < window.innerWidth + 2
-      }))
-    if (showing) return
+    const where =
+      (await pane.count()) === 0
+        ? 'absent'
+        : await pane.evaluate((el) => {
+            const r = el.getBoundingClientRect()
+            if (r.left > -2 && r.right < window.innerWidth + 2) return 'showing'
+            return r.left < 0 ? 'behind' : 'ahead'
+          })
+    if (where === 'showing') return
+    // A week that has just arrived is drawn at the old scroll position for a
+    // frame before it lands on its first pane, so a target behind us is still
+    // on its way. Clicking now is what overshot it: on a Sunday the target is
+    // next week's FIRST pane, and one extra click passes it for good.
+    if (where === 'behind') break
+
+    // Each click has to land before the next is decided — the strip's showing
+    // day changes, or the target's week arrives.
+    const before = await showingDay()
     await next.click()
+    await expect
+      .poll(async () => (await pane.count()) > 0 || (await showingDay()) !== before)
+      .toBe(true)
   }
   await expect(pane).toBeInViewport({ ratio: 0.5 })
 }
@@ -1669,6 +1684,9 @@ test('a task satisfied for its period is not on the day it was placed', async ({
   // obligation is met, so that day carries no load and the row is dropped
   // rather than struck through.
   const next = nextWeekSameDay(app)
+  // Across a month boundary the tick today is last month's, and next week's
+  // obligation is unmet — the row SHOULD be there. See `buildUpcoming`.
+  test.skip(next.slice(0, 7) !== app.today.slice(0, 7), 'next week is in another month')
   const id = app.seed.task({ name: 'Grocery run', cadence: 'month', planned_date: next })
   app.seed.completion(id, app.today)
 

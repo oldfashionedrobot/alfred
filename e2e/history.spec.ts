@@ -617,13 +617,10 @@ test('columns are ordered by category, then name — baseline lifts nothing', as
   await page.goto(app.url)
   await page.getByRole('button', { name: /^tracker$/i }).click()
 
-  const heads = await page.locator('.hist-h--task').allInnerTexts()
-  expect(heads.map((h) => h.trim())).toEqual([
-    'Brush Ringo',
-    'Aardvark chore',
-    'Zzz vital',
-    'Dishes',
-  ])
+  // Polled: read once, the headings can be read before the grid has drawn.
+  await expect
+    .poll(async () => (await page.locator('.hist-h--task').allInnerTexts()).map((h) => h.trim()))
+    .toEqual(['Brush Ringo', 'Aardvark chore', 'Zzz vital', 'Dishes'])
 })
 
 /**
