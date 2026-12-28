@@ -18,6 +18,7 @@ function task(over: Partial<TaskRow> = {}): TaskRow {
     user_id: 1,
     name: 'a task',
     is_baseline: false,
+    is_marker: false,
     cadence: null,
     planned_date: null,
     color: null,

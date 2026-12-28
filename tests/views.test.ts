@@ -124,6 +124,7 @@ interface TaskSpec {
   cadence?: Cadence | null
   planned_date?: ISODate | null
   is_baseline?: boolean
+  is_marker?: boolean
   color?: string | null
   category?: string | null
   active?: boolean
@@ -143,6 +144,7 @@ async function addTask(spec: TaskSpec): Promise<number> {
       cadence: spec.cadence ?? null,
       planned_date: spec.planned_date ?? null,
       is_baseline: spec.is_baseline ?? false,
+      is_marker: spec.is_marker ?? false,
       color: spec.color ?? null,
       category: spec.category ?? null,
       active: spec.active ?? true,
@@ -547,6 +549,7 @@ describe('doneness at a period boundary', () => {
     user_id: USER,
     name: 'Change the filter',
     is_baseline: false,
+    is_marker: false,
     cadence: 'month' as const,
     planned_date: '2026-10-01',
     color: null,
@@ -1229,5 +1232,53 @@ describe('history — column colour', () => {
     expect(by('MED').color).toBe('#c2410c')
     expect(by('Zebra').color).toBeNull()
     expect(by('Plain').color).toBeNull()
+  })
+})
+
+describe('markers', () => {
+  const backlog = async () =>
+    names((await buildTodoView(db, VIEWER)).groups.flatMap((g) => g.tasks))
+
+  test('a marker is on today’s list and not in the Backlog', async () => {
+    await addTask({ name: '2pm', is_marker: true, planned_date: TODAY })
+    await addTask({ name: 'Bins', planned_date: TODAY })
+
+    const day = await buildDayView(db, VIEWER)
+    expect(day.tasks.find((t) => t.name === '2pm')).toMatchObject({
+      is_marker: true,
+      state: 'planned',
+    })
+    expect(await backlog()).toEqual(['Bins'])
+  })
+
+  test('the day after, it is gone: not overdue, not on the list, not in the Backlog', async () => {
+    const yesterday = shift(TODAY, -1)
+    await addTask({
+      name: 'Ticked 2pm',
+      is_marker: true,
+      planned_date: yesterday,
+      done_on: [yesterday],
+    })
+    await addTask({ name: 'Unticked 4pm', is_marker: true, planned_date: yesterday })
+    // The same row as an ordinary task, to show it is the flag that does it.
+    await addTask({ name: 'Bins', planned_date: yesterday })
+
+    expect(names((await buildDayView(db, VIEWER)).tasks)).toEqual(['Bins'])
+    const todo = await buildTodoView(db, VIEWER)
+    expect(names(todo.groups.flatMap((g) => g.tasks))).toEqual(['Bins'])
+    expect(todo.has_overdue).toBe(true)
+  })
+
+  test('ticked, it sinks with the done rows', async () => {
+    const marker = await addTask({
+      name: '2pm',
+      is_marker: true,
+      planned_date: TODAY,
+      done_on: [TODAY],
+    })
+    const bins = await addTask({ name: 'Bins', planned_date: TODAY })
+    await setDay(TODAY, { task_order: [marker, bins] })
+
+    expect(names((await buildDayView(db, VIEWER)).tasks)).toEqual(['Bins', '2pm'])
   })
 })

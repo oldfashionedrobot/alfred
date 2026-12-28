@@ -1732,7 +1732,7 @@ test('a daily task says so, like every other cadence', async ({ page, app }) => 
 // Bulk capture — the sheet's Many mode
 // ===========================================================================
 
-async function openCapture(page: Page, mode: 'One' | 'Many') {
+async function openCapture(page: Page, mode: 'One' | 'Many' | 'Marker') {
   await page.getByRole('button', { name: 'Capture a new item' }).click()
   const sheet = page.getByRole('dialog', { name: 'Capture' })
   await sheet.getByRole('button', { name: mode, exact: true }).click()
@@ -2116,4 +2116,95 @@ test('the editor can clear a placement, which drops the task off today', async (
   // Placement is sent only when it changed — here it changed, to nothing.
   await expect.poll(() => activeNames(page)).not.toContain('Bins')
   expect(inventory(await todoView(app), 'Bins')!.effective_date).toBeNull()
+})
+
+// ---------------------------------------------------------------------------
+// Markers — a point in today's list, drawn as a line with its label in a badge
+// ---------------------------------------------------------------------------
+
+/** A marker made the way the capture sheet makes one, without driving the sheet. */
+async function addMarker(app: App, name: string): Promise<void> {
+  const r = await app.fetch('/api/commands/create_marker', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name }),
+  })
+  expect(r.ok).toBe(true)
+}
+
+test('a marker is added from capture and lands on top of today, as a badge on a line', async ({
+  page,
+  app,
+}) => {
+  app.seed.task({ name: 'Existing daily', cadence: 'day' })
+  await page.goto(app.url)
+
+  // From the capture button, which captures to the backlog for a task: a marker
+  // is today's whichever way the sheet was opened, so it has no box to tick.
+  const sheet = await openCapture(page, 'Marker')
+  await expect(sheet.getByRole('checkbox', { name: /Place today/ })).toHaveCount(0)
+  await sheet.getByRole('textbox', { name: 'Marker label' }).fill('2pm')
+  await sheet.getByRole('button', { name: 'Add marker' }).click()
+  await expect(sheet).toHaveCount(0)
+
+  await expect.poll(() => activeNames(page)).toEqual(['2pm', 'Existing daily'])
+  const marker = row(page, '2pm')
+  await expect(marker).toHaveClass(/day-row--marker/)
+  await expect(marker.locator('.day-marker-label')).toHaveText('2pm')
+  // A screen reader hears what it is, not a bare time.
+  await expect(marker).toContainText('Marker: 2pm')
+  // It keeps the grip and the edit button every live row has.
+  await expect(grip(page, '2pm')).toBeVisible()
+  await expect(editButton(page, '2pm')).toBeVisible()
+
+  const day = await dayView(app)
+  expect(day.tasks.find((t) => t.name === '2pm')).toMatchObject({
+    is_marker: true,
+    planned_date: day.date,
+  })
+  // Not a thing to do: absent from the Backlog, and from the strip's count.
+  expect(inventory(await todoView(app), '2pm')).toBeUndefined()
+  await expect(backlog(page).getByText('2pm', { exact: true })).toHaveCount(0)
+  const todayButton = dayButtons(page).nth(day.week_dates.indexOf(day.date))
+  await expect(todayButton).toHaveAttribute('aria-label', /, 1 task$/)
+})
+
+test('a marker is dragged into place, and ticked it sinks with the done rows', async ({
+  page,
+  app,
+}) => {
+  app.seed.task({ name: 'Apple', cadence: 'day' })
+  app.seed.task({ name: 'Banana', cadence: 'day' })
+  await addMarker(app, '2pm')
+  await page.goto(app.url)
+  await expect.poll(() => activeNames(page)).toEqual(['2pm', 'Apple', 'Banana'])
+
+  await dragWithKeyboard(page, '2pm', 'ArrowDown')
+  await expect.poll(() => activeNames(page)).toEqual(['Apple', '2pm', 'Banana'])
+  expect((await dayView(app)).tasks.map((t) => t.name)).toEqual(['Apple', '2pm', 'Banana'])
+
+  await tick(page, '2pm').click()
+  await expect.poll(() => completedNames(page)).toEqual(['2pm'])
+  await expect.poll(() => activeNames(page)).toEqual(['Apple', 'Banana'])
+})
+
+test('a marker opens its own sheet: rename it, then archive it', async ({ page, app }) => {
+  await addMarker(app, '2pm')
+  await page.goto(app.url)
+  await expect.poll(() => activeNames(page)).toEqual(['2pm'])
+
+  await editButton(page, '2pm').click()
+  const sheet = page.getByRole('dialog', { name: 'Edit marker' })
+  // The label and nothing else: a marker has no cadence, day or category.
+  await expect(sheet.getByRole('combobox')).toHaveCount(0)
+  await sheet.getByRole('textbox', { name: 'Marker label' }).fill('3pm')
+  await sheet.getByRole('button', { name: 'Save' }).click()
+  await expect(sheet).toHaveCount(0)
+  await expect.poll(() => activeNames(page)).toEqual(['3pm'])
+
+  await editButton(page, '3pm').click()
+  await sheet.getByRole('button', { name: 'Archive marker' }).click()
+  await sheet.getByRole('button', { name: 'Archive', exact: true }).click()
+  await expect(sheet).toHaveCount(0)
+  await expect.poll(() => activeNames(page)).toEqual([])
 })

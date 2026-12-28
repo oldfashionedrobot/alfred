@@ -46,6 +46,7 @@ Five tables.
 | `user_id` | owner. Indexed. Every query filters on it. |
 | `name` | text |
 | `is_baseline` | boolean. A mark on the row — weight, tint, and the colour below. Not a position. |
+| `is_marker` | boolean. A point in today's list rather than a thing to do. Written by `create_marker` alone, and never changed after. |
 | `cadence` | `day` \| `week` \| `month` \| `quarter` \| `year`, or **null for a one-off** |
 | `planned_date` | `YYYY-MM-DD`, or null. The day this is placed on. |
 | `color` | `#rrggbb`, or null. Rendered only for baseline tasks. |
@@ -93,7 +94,8 @@ A weekly task ticked on Monday is done for the rest of that week.
 
 **Overdue** means placed on a date now past, within the current period, and not
 done. Daily tasks are never overdue: they are on every day, so there is nothing
-to catch up.
+to catch up. Nor are markers: the day after, a marker has passed, not fallen
+behind. `isOverdue` is the one place either rule lives.
 
 **Unplaced** means a recurring task with no effective date this period.
 
@@ -197,8 +199,14 @@ Every response carries `cache-control: no-store`.
 ### Commands
 
 `complete`, `uncomplete`, `place`, `unplan`, `reset_overdue`, `create_task`,
-`create_tasks`, `update_task`, `archive_task`, `set_mood`, `set_log`,
-`set_task_order`, `set_completion`.
+`create_tasks`, `create_marker`, `update_task`, `archive_task`, `set_mood`,
+`set_log`, `set_task_order`, `set_completion`.
+
+`create_marker { name }` takes a name and nothing else, and writes the rest: a
+one-off placed today, put on top of today's arrangement. `place` and `unplan`
+refuse a marker, `complete` refuses one from an earlier day — a screen left open
+overnight still shows it — and `update_task` takes only `name` for one. No command takes
+`is_marker`, so nothing becomes a marker or stops being one.
 
 `runCommand` takes a `Viewer` — `{ id, timezone }` — reads the clock once, and
 passes that date down. `loadTask` is the single point where ownership is
@@ -392,6 +400,19 @@ today's list — placed today, or daily. A pasted batch keeps its typed order. A
 task moved onto today from the backlog with the day picker does not: that is not
 new, and it falls below the arrangement as it always has.
 
+**Markers.** A marker is a row that marks a point in the day — *2pm*, *after
+lunch* — drawn as a line across the row with its name in a badge. It is a task
+with `is_marker` set, so the grip, the tick, the saved order and the edit button
+are the ordinary ones. It is added from capture's third mode, *Marker*, lands on
+top of today, and is dragged to where that part of the day starts. Ticked, it
+sinks with the done rows like any task. It is today's only: never placed
+elsewhere, never overdue, so the next day it is simply not on the list, ticked or
+not. It is left out of the strip's count and the Backlog. Its ✎ opens a small
+sheet of its own — the label and Archive — rather than the task editor.
+
+A timezone change in Settings can move a marker's date to tomorrow's pane, where
+its Move and Unplan buttons are refused. Accepted: rare, and gone the next day.
+
 The mood and the log sit behind a button on the date heading that wears the
 selected mood. They are a once-a-day gesture and were taking permanent space on a
 screen used all day. A dirty log draft is committed when the sheet closes, by any
@@ -407,6 +428,7 @@ because a day button marks today and disables the days already past while a grou
 button does neither.
 
 "Any time" is the label on `cadence: null`; the model still calls it a one-off.
+Markers are never in it, or anywhere in the Backlog: they are not things to do.
 **Backlog** names the whole track, which is also where *Reset to backlog* lives —
 the one control that clears every overdue day. It counts every group and now sits
 on the only heading that names them all, which it did not before.
@@ -464,10 +486,10 @@ the device's guess would hide the mismatch the form exists to fix.
 | `tests/auth.test.ts` | claiming an invitation, and changing your own zone or password |
 | `tests/harness.ts` | a temporary migrated database per test |
 
-`bun test` runs 231. Each suite names its own timezone rather than inheriting the
+`bun test` runs 248. Each suite names its own timezone rather than inheriting the
 process's.
 
-Playwright runs 620 across four projects — `mobile` and `desktop` on Chrome,
+Playwright runs 632 across four projects — `mobile` and `desktop` on Chrome,
 `mobile-webkit` and `desktop-webkit` on WebKit. Every test gets its own server
 process and its own database file; the fixture signs in over HTTP. WebKit cannot
 run on macOS 14, so `bun run e2e` is Chrome only and `bun run e2e:docker` runs

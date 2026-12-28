@@ -24,7 +24,7 @@ import { parseTaskOrder } from './views/day.ts'
  * (create, the day record) stamp the user on the way in.
  *
  * Day:          complete, uncomplete, place, unplan, reset_overdue
- * Tasks:        create_task, create_tasks, update_task, archive_task
+ * Tasks:        create_task, create_tasks, create_marker, update_task, archive_task
  * Day record:   set_mood, set_log, set_task_order
  * Tracker:      set_completion
  *
@@ -74,6 +74,8 @@ export async function runCommand(
       return createTask(db, userId, now, b)
     case 'create_tasks':
       return createTasks(db, userId, now, b)
+    case 'create_marker':
+      return createMarker(db, userId, now, b)
     case 'update_task':
       return updateTask(db, userId, now, b)
     case 'archive_task':
@@ -235,6 +237,11 @@ async function complete(
   onlyFields(b, ['task_id'])
   const task = await loadTask(db, userId, reqId(b, 'task_id'))
   if (!task.active) throw new Rejected('that task is archived')
+  // A screen left open overnight still shows yesterday's marker. Ticked, its
+  // completion would be dated today and pull it onto today's list as a done row.
+  if (task.is_marker && task.planned_date !== now) {
+    throw new Rejected('that marker was for another day')
+  }
 
   // The (task_id, completed_on) key absorbs a double tap — a repeat is a
   // no-op, never an error.
@@ -317,6 +324,7 @@ async function place(
 
   if (!task.active) throw new Rejected('that task is archived')
   if (task.cadence === 'day') throw new Rejected('daily tasks are never placed')
+  if (task.is_marker) throw new Rejected('a marker stays on the day it was made')
 
   // The same derivation the views ship as `placement`, so the picker and this
   // rejection cannot disagree — which is the whole reason the server ships the
@@ -329,6 +337,7 @@ async function place(
 async function unplan(db: DB, userId: number, b: Record<string, unknown>): Promise<void> {
   onlyFields(b, ['task_id'])
   const task = await loadTask(db, userId, reqId(b, 'task_id'))
+  if (task.is_marker) throw new Rejected('a marker stays on the day it was made')
   await db.update(tasks).set({ planned_date: null }).where(eq(tasks.id, task.id)).run()
 }
 
@@ -485,6 +494,35 @@ async function createTasks(
 }
 
 /**
+ * The capture sheet's *Marker* mode: a label for a point in today's list.
+ *
+ * Its own command rather than a flag on `create_task`, which would then have to
+ * say which of its other five fields a marker may not carry. A marker has a name
+ * and nothing else, so this takes a name and writes the rest: today, one-off,
+ * not baseline. `is_marker` is never written anywhere else.
+ */
+async function createMarker(
+  db: DB,
+  userId: number,
+  now: ISODate,
+  b: Record<string, unknown>,
+): Promise<void> {
+  onlyFields(b, ['name'])
+  const made = await db
+    .insert(tasks)
+    .values({
+      user_id: userId,
+      name: reqName(b, 'name'),
+      is_marker: true,
+      cadence: null,
+      planned_date: now,
+      active: true,
+    })
+    .returning({ id: tasks.id })
+  await putOnTopOfToday(db, userId, now, made)
+}
+
+/**
  * Puts tasks just created onto the top of today's arrangement.
  *
  * Something you have just added to today is the thing you are about to do, and
@@ -522,6 +560,9 @@ async function updateTask(
 ): Promise<void> {
   onlyFields(b, ['id', 'name', 'is_baseline', 'cadence', 'planned_date', 'color', 'category'])
   const task = await loadTask(db, userId, reqId(b, 'id'))
+  // A marker's label is all it has. `is_marker` itself is never in the list
+  // above, so nothing becomes a marker or stops being one.
+  if (task.is_marker) onlyFields(b, ['id', 'name'])
 
   // 'key in body' throughout: an omitted field is untouched, an explicit null
   // clears. A truthiness check cannot tell those apart.
@@ -563,7 +604,13 @@ async function updateTask(
    * a save nobody made a date change in would be a 409 pointing at a field the
    * person never touched.
    */
-  if (!('planned_date' in b) && !placementFits(now, cadence, task.planned_date)) {
+  // Never on a marker: its date is the day it belongs to, and once that day
+  // has passed it fails the bound by design.
+  if (
+    !task.is_marker &&
+    !('planned_date' in b) &&
+    !placementFits(now, cadence, task.planned_date)
+  ) {
     patch.planned_date = null
   }
 

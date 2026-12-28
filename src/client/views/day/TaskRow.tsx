@@ -12,8 +12,23 @@ const CADENCE_WORD: Record<Cadence, string> = {
   year: 'yearly',
 }
 
-/** The name, and at most one piece of metadata beside it. */
+/**
+ * The name, and at most one piece of metadata beside it.
+ *
+ * A marker instead draws a line across the row with its name in a badge on it.
+ * It has nothing to put beside the name: it has no cadence and is never overdue.
+ */
 export function TaskName({ task }: { task: DayTask }) {
+  if (task.is_marker) {
+    return (
+      <span className="day-name day-marker">
+        {/* Otherwise a screen reader hears a bare "2pm". */}
+        <span className="sr">Marker: </span>
+        <span className="day-marker-label">{task.name}</span>
+      </span>
+    )
+  }
+
   const meta: ReactNode =
     task.state === 'overdue' && task.effective_date ? (
       <span className="day-badge">needs a day · {shortDate(task.effective_date)}</span>
@@ -100,6 +115,7 @@ export function TaskRow({
   const cls = [
     'day-row',
     task.is_baseline ? 'day-row--baseline' : '',
+    task.is_marker ? 'day-row--marker' : '',
     overdue ? 'day-row--overdue' : '',
     task.is_done ? 'day-row--done' : '',
   ]

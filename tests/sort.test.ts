@@ -12,6 +12,7 @@ function task(id: number, name: string, is_baseline = false): Row {
     user_id: 1,
     name,
     is_baseline,
+    is_marker: false,
     is_done: false,
     cadence: null,
     planned_date: null,

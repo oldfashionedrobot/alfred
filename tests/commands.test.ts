@@ -452,3 +452,126 @@ describe('update_task placement', () => {
     expect(t!.planned_date).toBeNull()
   })
 })
+
+describe('create_marker', () => {
+  const marker = async (name = '2pm') => {
+    await runCommand(db, VIEWER, 'create_marker', { name })
+    return (await rows()).find((t) => t.name === name)!
+  }
+
+  test('makes a one-off marker on today, at the top of the list', async () => {
+    const [apple] = await db
+      .insert(schema.tasks)
+      .values({ user_id: OWNER, name: 'Apple', cadence: 'day', active: true })
+      .returning()
+    await runCommand(db, VIEWER, 'set_task_order', { task_ids: [apple!.id] })
+
+    const made = await marker()
+    expect(made).toMatchObject({
+      is_marker: true,
+      is_baseline: false,
+      cadence: null,
+      planned_date: TODAY,
+    })
+    const day = await buildDayView(db, VIEWER)
+    expect(day.tasks.map((t) => [t.name, t.is_marker])).toEqual([
+      ['2pm', true],
+      ['Apple', false],
+    ])
+  })
+
+  test('takes a name and nothing else', async () => {
+    for (const extra of [
+      { planned_date: TOMORROW },
+      { cadence: 'day' },
+      { is_baseline: true },
+      { category: 'x' },
+      { color: '#aabbcc' },
+    ]) {
+      await expect(
+        runCommand(db, VIEWER, 'create_marker', { name: '2pm', ...extra }),
+      ).rejects.toThrow(/unexpected field/)
+    }
+    await expect(runCommand(db, VIEWER, 'create_marker', { name: '  ' })).rejects.toThrow(
+      /must not be empty/,
+    )
+    expect(await rows()).toEqual([])
+  })
+
+  test('place and unplan refuse a marker', async () => {
+    const { id } = await marker()
+    await expect(runCommand(db, VIEWER, 'place', { task_id: id, date: TOMORROW })).rejects.toThrow(
+      /marker/,
+    )
+    await expect(runCommand(db, VIEWER, 'unplan', { task_id: id })).rejects.toThrow(/marker/)
+    expect((await rows()).find((t) => t.id === id)!.planned_date).toBe(TODAY)
+  })
+
+  test('update_task renames a marker and changes nothing else on one', async () => {
+    const { id } = await marker()
+    await runCommand(db, VIEWER, 'update_task', { id, name: '3pm' })
+    expect((await rows())[0]).toMatchObject({ name: '3pm', is_marker: true, planned_date: TODAY })
+
+    for (const field of [
+      { planned_date: TOMORROW },
+      { cadence: 'week' },
+      { is_baseline: true },
+      { category: 'x' },
+      { color: '#aabbcc' },
+    ]) {
+      await expect(runCommand(db, VIEWER, 'update_task', { id, ...field })).rejects.toThrow(
+        /unexpected field/,
+      )
+    }
+  })
+
+  test('nothing becomes a marker or stops being one', async () => {
+    const { id } = await marker()
+    await runCommand(db, VIEWER, 'create_task', { name: 'Task' })
+    const task = (await rows()).find((t) => t.name === 'Task')!
+    for (const target of [id, task.id]) {
+      await expect(
+        runCommand(db, VIEWER, 'update_task', { id: target, is_marker: target !== id }),
+      ).rejects.toThrow(/unexpected field/)
+    }
+    await expect(
+      runCommand(db, VIEWER, 'create_task', { name: 'Sneaky', is_marker: true }),
+    ).rejects.toThrow(/unexpected field/)
+  })
+
+  describe('yesterday’s marker, from a screen left open overnight', () => {
+    const yesterdays = async () => {
+      const [made] = await db
+        .insert(schema.tasks)
+        .values({
+          user_id: OWNER,
+          name: '2pm',
+          is_marker: true,
+          planned_date: YESTERDAY,
+          active: true,
+        })
+        .returning()
+      return made!.id
+    }
+
+    test('reset_overdue leaves it alone', async () => {
+      await yesterdays()
+      await runCommand(db, VIEWER, 'reset_overdue', {})
+      expect((await rows())[0]!.planned_date).toBe(YESTERDAY)
+    })
+
+    test('ticking it is refused, so it does not come back onto today', async () => {
+      const id = await yesterdays()
+      await expect(runCommand(db, VIEWER, 'complete', { task_id: id })).rejects.toThrow(
+        /another day/,
+      )
+      expect((await buildDayView(db, VIEWER)).tasks).toEqual([])
+    })
+
+    test('renaming it keeps its day', async () => {
+      const id = await yesterdays()
+      await runCommand(db, VIEWER, 'update_task', { id, name: '3pm' })
+      expect((await rows())[0]).toMatchObject({ name: '3pm', planned_date: YESTERDAY })
+    })
+  })
+})

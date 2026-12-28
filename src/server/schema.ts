@@ -53,6 +53,13 @@ export const tasks = sqliteTable('tasks', {
     .references(() => users.id),
   name: text('name').notNull(),
   is_baseline: integer('is_baseline', { mode: 'boolean' }).notNull().default(false),
+  /**
+   * A point in today's list — *2pm*, *after lunch* — rather than a thing to do.
+   * Made by `create_marker` and nothing else, and never changed after: a marker
+   * is a one-off placed on the day it was made, which it never leaves and is
+   * never overdue from. Its name is its label.
+   */
+  is_marker: integer('is_marker', { mode: 'boolean' }).notNull().default(false),
   /** null = one-off. The load-bearing nullable in the whole model. */
   cadence: text('cadence', { enum: ['day', 'week', 'month', 'quarter', 'year'] }).$type<Cadence>(),
   planned_date: text('planned_date').$type<ISODate>(),

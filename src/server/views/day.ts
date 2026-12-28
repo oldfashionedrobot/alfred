@@ -228,6 +228,7 @@ function toDayTask(
     id: task.id,
     name: task.name,
     is_baseline: task.is_baseline,
+    is_marker: task.is_marker,
     // Baseline only. Keeping the rule here means the stored value survives a
     // task ceasing to be baseline, and the client never has to know that.
     color: task.is_baseline ? task.color : null,

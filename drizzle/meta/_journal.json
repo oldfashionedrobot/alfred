@@ -43,6 +43,13 @@
       "when": 1788888294389,
       "tag": "0005_aromatic_cardiac",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798480188457,
+      "tag": "0006_mixed_white_tiger",
+      "breakpoints": true
     }
   ]
 }

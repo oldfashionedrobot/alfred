@@ -12,6 +12,7 @@ import { TaskRow } from './TaskRow.tsx'
 import { DayStrip } from './DayStrip.tsx'
 import { UpcomingPane } from './UpcomingPane.tsx'
 import { CaptureSheet } from './CaptureSheet.tsx'
+import { MarkerEditor } from './MarkerEditor.tsx'
 import { Sheet } from '../../ui.tsx'
 import { DragList, SortableTaskRow } from './DragList.tsx'
 import { Track, usePagedTrack } from './PagedTrack.tsx'
@@ -389,11 +390,12 @@ export default function Day() {
         panes={view.panes}
         // Index-aligned with `panes` rather than built as today-plus-the-rest:
         // in a later week there is no today pane to put first. Today's count is
-        // what is still to do; an upcoming pane is already filtered to what is
-        // outstanding on it. Counting for a label, not deriving state.
+        // what is still to do, which a marker is not; an upcoming pane is
+        // already filtered to what is outstanding on it. Counting for a label,
+        // not deriving state.
         counts={view.panes.map((d) =>
           d === view.date
-            ? outstanding.length
+            ? outstanding.filter((t) => !t.is_marker).length
             : (view.upcoming.find((u) => u.date === d)?.tasks.length ?? 0),
         )}
         index={days.index}
@@ -543,6 +545,11 @@ export default function Day() {
               setCapturing(false)
             }
           }}
+          onCreateMarker={async (name) => {
+            if (await run('create_marker', { name }, `Added the marker “${name.trim()}”.`)) {
+              setCapturing(false)
+            }
+          }}
         />
       )}
 
@@ -554,7 +561,22 @@ export default function Day() {
         A distinct button rather than the row: a tap on Day is a tap you make
         while working, so a name is not an edit target here.
       */}
-      {editing !== null && (
+      {editing?.is_marker && (
+        <MarkerEditor
+          marker={editing}
+          locked={busy}
+          onClose={() => setEditingId(null)}
+          onSave={(name) => {
+            setEditingId(null)
+            run('update_task', { id: editing.id, name })
+          }}
+          onArchive={() => {
+            setEditingId(null)
+            run('archive_task', { id: editing.id })
+          }}
+        />
+      )}
+      {editing !== null && !editing.is_marker && (
         <TaskEditor
           task={editing}
           categories={todo?.categories ?? []}
