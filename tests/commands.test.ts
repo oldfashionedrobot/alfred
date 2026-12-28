@@ -504,7 +504,7 @@ describe('create_marker', () => {
       /marker/,
     )
     await expect(runCommand(db, VIEWER, 'unplan', { task_id: id })).rejects.toThrow(/marker/)
-    expect((await marker()).planned_date).toBe(TODAY)
+    expect((await rows()).find((t) => t.id === id)!.planned_date).toBe(TODAY)
   })
 
   test('update_task renames a marker and changes nothing else on one', async () => {
@@ -539,18 +539,39 @@ describe('create_marker', () => {
     ).rejects.toThrow(/unexpected field/)
   })
 
-  test('reset_overdue leaves yesterday’s marker alone', async () => {
-    await db
-      .insert(schema.tasks)
-      .values({
-        user_id: OWNER,
-        name: '2pm',
-        is_marker: true,
-        planned_date: YESTERDAY,
-        active: true,
-      })
-      .run()
-    await runCommand(db, VIEWER, 'reset_overdue', {})
-    expect((await rows())[0]!.planned_date).toBe(YESTERDAY)
+  describe('yesterday’s marker, from a screen left open overnight', () => {
+    const yesterdays = async () => {
+      const [made] = await db
+        .insert(schema.tasks)
+        .values({
+          user_id: OWNER,
+          name: '2pm',
+          is_marker: true,
+          planned_date: YESTERDAY,
+          active: true,
+        })
+        .returning()
+      return made!.id
+    }
+
+    test('reset_overdue leaves it alone', async () => {
+      await yesterdays()
+      await runCommand(db, VIEWER, 'reset_overdue', {})
+      expect((await rows())[0]!.planned_date).toBe(YESTERDAY)
+    })
+
+    test('ticking it is refused, so it does not come back onto today', async () => {
+      const id = await yesterdays()
+      await expect(runCommand(db, VIEWER, 'complete', { task_id: id })).rejects.toThrow(
+        /another day/,
+      )
+      expect((await buildDayView(db, VIEWER)).tasks).toEqual([])
+    })
+
+    test('renaming it keeps its day', async () => {
+      const id = await yesterdays()
+      await runCommand(db, VIEWER, 'update_task', { id, name: '3pm' })
+      expect((await rows())[0]).toMatchObject({ name: '3pm', planned_date: YESTERDAY })
+    })
   })
 })

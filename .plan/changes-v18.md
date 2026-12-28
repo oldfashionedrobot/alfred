@@ -9,7 +9,8 @@ gets the tick, the grip, the saved order, putting new items on top, the editor's
 archive and the completions record without any new machinery. A marker has no
 time field: its name is its label, drawn as a badge on a line across the row.
 
-This picks up the hours idea from the reverted v17 (`OLD-changes-v17.md`), and
+This picks up the hours idea from the first v17 (`.plan/changes-v17.md` as of
+7041025, reverted in 85286f3), and
 differs from it in two ways. The divider is a line with the label on it, not a
 full row, which is what got the original reverted. And it is a task, so it can
 be ticked, where an entry stored inside the arrangement could not be.
@@ -40,7 +41,8 @@ out of it.
 **Known edge, accepted: a timezone change can move a marker.** Its date is
 today in the zone it was made in. Change zones in Settings so that date becomes
 tomorrow, and the marker shows on tomorrow's pane, with Move and Unplan buttons
-the server refuses. Rare, and it heals the next day. Excluding markers from the
+the server refuses, and counted in that pane's number on the strip. Rare, and
+it heals the next day. Excluding markers from the
 panes would take a clause in `buildUpcoming` and another in `lastPlaced`.
 
 ---
@@ -69,6 +71,13 @@ baseline. Commands map one-to-one to gestures, and this is a different gesture.
 leaving it off its `onlyFields` list, so a task cannot become a marker or stop
 being one, and nothing is added for that. On a marker, `update_task` narrows to
 `name` alone.
+
+**A marker from an earlier day cannot be ticked or lose its date.** No refetch
+happens when the app comes back to the foreground, so a phone left open overnight
+still shows yesterday's marker. `complete` refuses one not dated today — its
+completion would be dated today and pull it back onto today's list — and
+`update_task` skips the clearing of a date that has fallen behind its bound,
+which a marker's date always does once its day has passed.
 
 **`place` and `unplan` refuse a marker even though no screen offers them for
 one.** The Backlog leaves markers out, they are never on a future pane, and
@@ -154,8 +163,9 @@ the badge, so a screen reader hears *"Marker: 2pm"* rather than a bare *"2pm"*.
 | `isolation.test.ts` | `create_marker` stamps the user |
 | `day.spec.ts` | add a marker from capture's button, with no *Place today* box; it renders as a line with a badge; it is absent from the Backlog and the strip's count; drag it; tick it and it sinks; rename it; archive it |
 
-`bun test`: 246, up from 237. Each new server rule was removed in turn — the
-overdue clause, the Backlog filter, both refusals, the `update_task` narrowing
+`bun test`: 248, up from 237. Each new server rule was removed in turn — the
+overdue clause, the Backlog filter, the refusals in `place`, `unplan` and
+`complete`, the `update_task` narrowing, keeping a past marker's date on rename,
 and putting a marker on top — and each removal failed at least one test.
 
 Playwright: 632 across the four projects, up from 620 — three new tests. On

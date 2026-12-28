@@ -237,6 +237,11 @@ async function complete(
   onlyFields(b, ['task_id'])
   const task = await loadTask(db, userId, reqId(b, 'task_id'))
   if (!task.active) throw new Rejected('that task is archived')
+  // A screen left open overnight still shows yesterday's marker. Ticked, its
+  // completion would be dated today and pull it onto today's list as a done row.
+  if (task.is_marker && task.planned_date !== now) {
+    throw new Rejected('that marker was for another day')
+  }
 
   // The (task_id, completed_on) key absorbs a double tap — a repeat is a
   // no-op, never an error.
@@ -599,7 +604,13 @@ async function updateTask(
    * a save nobody made a date change in would be a 409 pointing at a field the
    * person never touched.
    */
-  if (!('planned_date' in b) && !placementFits(now, cadence, task.planned_date)) {
+  // Never on a marker: its date is the day it belongs to, and once that day
+  // has passed it fails the bound by design.
+  if (
+    !task.is_marker &&
+    !('planned_date' in b) &&
+    !placementFits(now, cadence, task.planned_date)
+  ) {
     patch.planned_date = null
   }
 

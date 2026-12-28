@@ -204,7 +204,8 @@ Every response carries `cache-control: no-store`.
 
 `create_marker { name }` takes a name and nothing else, and writes the rest: a
 one-off placed today, put on top of today's arrangement. `place` and `unplan`
-refuse a marker, and `update_task` takes only `name` for one. No command takes
+refuse a marker, `complete` refuses one from an earlier day — a screen left open
+overnight still shows it — and `update_task` takes only `name` for one. No command takes
 `is_marker`, so nothing becomes a marker or stops being one.
 
 `runCommand` takes a `Viewer` — `{ id, timezone }` — reads the clock once, and
@@ -485,7 +486,7 @@ the device's guess would hide the mismatch the form exists to fix.
 | `tests/auth.test.ts` | claiming an invitation, and changing your own zone or password |
 | `tests/harness.ts` | a temporary migrated database per test |
 
-`bun test` runs 246. Each suite names its own timezone rather than inheriting the
+`bun test` runs 248. Each suite names its own timezone rather than inheriting the
 process's.
 
 Playwright runs 632 across four projects — `mobile` and `desktop` on Chrome,
