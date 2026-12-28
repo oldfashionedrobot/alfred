@@ -236,14 +236,17 @@ describe("a command cannot touch another user's task", () => {
 })
 
 describe('a command that writes without naming a task stamps the caller', () => {
-  test('create_task and create_tasks', async () => {
+  test('create_task, create_tasks and create_marker', async () => {
     await runCommand(db, viewer(B), 'create_task', { name: 'made by B' })
     await runCommand(db, viewer(B), 'create_tasks', { names: ['also B', 'and B'] })
+    await runCommand(db, viewer(B), 'create_marker', { name: 'B at 2pm' })
 
     const owners = await db.select().from(schema.tasks).all()
-    expect(owners).toHaveLength(3)
+    expect(owners).toHaveLength(4)
     expect(owners.every((t) => t.user_id === B)).toBe(true)
     expect((await buildTodoView(db, viewer(A))).groups.flatMap((g) => g.tasks)).toEqual([])
+    // A marker is in no Backlog, so the Backlog above cannot show it leaking.
+    expect((await buildDayView(db, viewer(A))).tasks).toEqual([])
   })
 
   test('set_mood, set_log and set_task_order write one row per user per day', async () => {

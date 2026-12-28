@@ -32,8 +32,13 @@ export async function buildTodoView(db: DB, viewer: Viewer): Promise<TodoView> {
   const userId = viewer.id
   const date = today(viewer.timezone)
 
+  // Markers are left out: this is the inventory of things to do, and a marker
+  // is a point in one day's list, not one of them.
   const taskRows = await db
-    .select().from(tasks).where(and(eq(tasks.user_id, userId), eq(tasks.active, true))).all()
+    .select()
+    .from(tasks)
+    .where(and(eq(tasks.user_id, userId), eq(tasks.active, true), eq(tasks.is_marker, false)))
+    .all()
   const byTask = await loadCurrentCompletions(db, taskRows, date)
 
   // The one-off group's cutoff. periodStart owns the week boundary — no builder

@@ -96,6 +96,11 @@ export interface DayTask {
   id: number
   name: string
   is_baseline: boolean
+  /**
+   * A point in the day, drawn as a line with its name in a badge. Only ever on
+   * today's list: it is never placed elsewhere and never overdue.
+   */
+  is_marker: boolean
   /** '#rrggbb'. Null unless the task is baseline — the server decides. */
   color: string | null
   cadence: Cadence | null

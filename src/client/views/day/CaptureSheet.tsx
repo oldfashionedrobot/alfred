@@ -29,6 +29,14 @@ export function parseNames(text: string): string[] {
   ]
 }
 
+type Mode = 'one' | 'many' | 'marker'
+
+const MODES: [Mode, string][] = [
+  ['one', 'One'],
+  ['many', 'Many'],
+  ['marker', 'Marker'],
+]
+
 export function CaptureSheet({
   busy,
   today,
@@ -36,6 +44,7 @@ export function CaptureSheet({
   onClose,
   onCreate,
   onCreateMany,
+  onCreateMarker,
 }: {
   busy: boolean
   today: ISODate
@@ -44,60 +53,95 @@ export function CaptureSheet({
   onClose: () => void
   onCreate: (patch: Record<string, unknown>) => void
   onCreateMany: (names: string[], plannedDate: ISODate | null) => void
+  onCreateMarker: (name: string) => void
 }) {
-  const [many, setMany] = useState(false)
+  const [mode, setMode] = useState<Mode>('one')
   const [draft, setDraft] = useState<TaskDraft>(emptyDraft())
   const [lines, setLines] = useState('')
+  const [label, setLabel] = useState('')
 
   /*
-   * One box for both modes, held here rather than in `TaskFields`, because Many
-   * has no draft to put it in — it is a textarea and a count. Keeping it above
-   * the mode forms also means switching One/Many does not lose the choice.
+   * One box for both task modes, held here rather than in `TaskFields`, because
+   * Many has no draft to put it in — it is a textarea and a count. Keeping it
+   * above the mode forms also means switching modes does not lose the choice.
    */
   const [placeToday, setPlaceToday] = useState(defaultPlaceToday)
 
+  const many = mode === 'many'
   const names = parseNames(lines)
   // Daily tasks are never placed; the server nulls the column on write.
-  const dailyOne = !many && draft.cadence === 'day'
+  const dailyOne = mode === 'one' && draft.cadence === 'day'
   const placing = placeToday && !dailyOne
 
   return (
     <Sheet title="Capture" onClose={onClose}>
       {/* Getting a list out of your head is a different activity from defining a
-          task. One stays the fast path; Many is for emptying your pockets. */}
-      <div className="capture-mode" role="group" aria-label="How many">
-        <button
-          type="button"
-          className="capture-mode__btn"
-          aria-pressed={!many}
-          onClick={() => setMany(false)}
-        >
-          One
-        </button>
-        <button
-          type="button"
-          className="capture-mode__btn"
-          aria-pressed={many}
-          onClick={() => setMany(true)}
-        >
-          Many
-        </button>
+          task. One stays the fast path; Many is for emptying your pockets;
+          Marker is a point in today's list rather than a thing to do. */}
+      <div className="capture-mode" role="group" aria-label="What to add">
+        {MODES.map(([value, text]) => (
+          <button
+            key={value}
+            type="button"
+            className="capture-mode__btn"
+            aria-pressed={mode === value}
+            onClick={() => setMode(value)}
+          >
+            {text}
+          </button>
+        ))}
       </div>
 
-      <label className="check capture-today">
-        <input
-          type="checkbox"
-          checked={placing}
-          disabled={busy || dailyOne}
-          onChange={(e) => setPlaceToday(e.target.checked)}
-        />
-        <span>
-          Place today
-          {dailyOne && <em> — a daily task is already on every day</em>}
-        </span>
-      </label>
+      {/* A marker is always today's, so there is nothing to choose. */}
+      {mode !== 'marker' && (
+        <label className="check capture-today">
+          <input
+            type="checkbox"
+            checked={placing}
+            disabled={busy || dailyOne}
+            onChange={(e) => setPlaceToday(e.target.checked)}
+          />
+          <span>
+            Place today
+            {dailyOne && <em> — a daily task is already on every day</em>}
+          </span>
+        </label>
+      )}
 
-      {many ? (
+      {mode === 'marker' ? (
+        <>
+          <form
+            className="form form--stack capture-marker"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (label.trim() !== '') onCreateMarker(label)
+            }}
+          >
+            <label className="field">
+              <span className="field-label">Label</span>
+              <input
+                className="input"
+                value={label}
+                autoFocus
+                aria-label="Marker label"
+                placeholder="2pm, after lunch…"
+                onChange={(e) => setLabel(e.target.value)}
+              />
+            </label>
+            <button
+              className="btn btn--primary"
+              type="submit"
+              disabled={label.trim() === '' || busy}
+            >
+              Add marker
+            </button>
+          </form>
+          <p className="hint">
+            It lands at the top of today’s list. Drag it to where that part of the day starts, and
+            tick it when you get there. Tomorrow it is gone.
+          </p>
+        </>
+      ) : many ? (
         <>
           <form
             className="form form--stack"

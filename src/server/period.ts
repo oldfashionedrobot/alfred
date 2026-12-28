@@ -170,8 +170,15 @@ export function isUnplaced(task: TaskRow, today: ISODate): boolean {
   return effectiveDate(task, today) === null
 }
 
-/** Not done, and effective_date is strictly before today. Means "needs a new day". */
+/**
+ * Not done, and effective_date is strictly before today. Means "needs a new day".
+ *
+ * Never a marker: it marks a point in the day it was made for, and the next day
+ * it has passed rather than fallen behind. This is the one overdue rule, so
+ * today's list, the Backlog and `reset_overdue` all follow from this line.
+ */
 export function isOverdue(task: TaskRow, completions: CompletionRow[], today: ISODate): boolean {
+  if (task.is_marker) return false
   const effective = effectiveDate(task, today)
   if (effective === null) return false
   if (effective >= today) return false

@@ -245,6 +245,49 @@
   color: var(--text-dim);
 }
 
+/* A marker: a line across the row, its label in a badge on the line. The row
+   keeps its grip, tick and edit button; only the name changes shape. */
+.day-marker {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--gap-2);
+}
+
+.day-marker::before,
+.day-marker::after {
+  content: '';
+  height: 1px;
+  background: var(--border-control);
+}
+
+.day-marker::before {
+  flex: 0 0 var(--gap-2);
+}
+
+/* Never shrinks away, so a label long enough to wrap still sits on a line. */
+.day-marker::after {
+  flex: 1 0 var(--gap-3);
+}
+
+/* Wraps like a name does, so a long label cannot widen the page. */
+.day-marker-label {
+  min-width: 0;
+  padding: 2px var(--gap-2);
+  border: 1px solid var(--border-control);
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+/* Passed: dimmed rather than struck through, which would put a second line
+   across the first. */
+.day-row--done .day-marker {
+  opacity: 0.5;
+}
+
 /* Indented under the tick, so the row above still reads as one line. */
 .day-row-actions {
   display: flex;
