@@ -14,8 +14,8 @@ export type TaskDraft = {
   category: string
   /**
    * The day this task is placed on. The editor sets it from a picker and sends
-   * it only when it changed; capture keeps its own "Place today" box, because
-   * capture's Many mode has no draft at all. `draftToPatch` leaves it out.
+   * it only when it changed; capture holds its own day, with the same picker,
+   * because capture's Many mode has no draft at all. `draftToPatch` leaves it out.
    */
   planned_date: ISODate | null
 }

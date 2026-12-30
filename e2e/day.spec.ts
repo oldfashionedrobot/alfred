@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import type { DayView, HistoryView, TodoTask, TodoView } from '../src/shared/types.ts'
 import { test, expect, addDays, type App } from './fixtures.ts'
 
@@ -2011,8 +2011,8 @@ test('Add task opens capture with the day already chosen, and it lands on today'
   await page.getByRole('button', { name: 'Add task', exact: true }).click()
   const sheet = page.getByRole('dialog', { name: 'Capture' })
 
-  // Prechecked: the whole point of the button is "something I am doing today".
-  await expect(sheet.getByRole('checkbox', { name: /Place today/ })).toBeChecked()
+  // Today chosen already: the whole point of the button is "something I am doing today".
+  await expect(dayChip(sheet, 'Today')).toHaveAttribute('aria-pressed', 'true')
 
   await sheet.getByRole('textbox', { name: 'Task name' }).fill('Ring the plumber')
   await sheet.getByRole('button', { name: /^add$/i }).click()
@@ -2024,7 +2024,7 @@ test('Add task opens capture with the day already chosen, and it lands on today'
   expect(notDone(day).find((t) => t.name === 'Ring the plumber')?.planned_date).toBe(day.date)
 })
 
-test('the capture button leaves the box clear, and still captures to the backlog', async ({
+test('the capture button starts with no day, and still captures to the backlog', async ({
   page,
   app,
 }) => {
@@ -2036,7 +2036,7 @@ test('the capture button leaves the box clear, and still captures to the backlog
 
   // The two entry points differ only in this. Capture is still for emptying
   // your pockets; Add task is for the day in front of you.
-  await expect(sheet.getByRole('checkbox', { name: /Place today/ })).not.toBeChecked()
+  await expect(pressedDay(sheet)).toHaveCount(0)
 
   await sheet.getByRole('textbox', { name: 'Task name' }).fill('Replace the hose')
   await sheet.getByRole('button', { name: /^add$/i }).click()
@@ -2047,15 +2047,15 @@ test('the capture button leaves the box clear, and still captures to the backlog
   await expect.poll(() => activeNames(page)).not.toContain('Replace the hose')
 })
 
-test('Place today survives the switch to Many, and places every line', async ({ page, app }) => {
+test('the day survives the switch to Many, and places every line', async ({ page, app }) => {
   await page.goto(app.url)
 
   await page.getByRole('button', { name: 'Add task', exact: true }).click()
   const sheet = page.getByRole('dialog', { name: 'Capture' })
   await sheet.getByRole('button', { name: 'Many', exact: true }).click()
 
-  // One box governs both modes, so toggling does not quietly drop the choice.
-  await expect(sheet.getByRole('checkbox', { name: /Place today/ })).toBeChecked()
+  // One day governs both modes, so toggling does not quietly drop the choice.
+  await expect(dayChip(sheet, 'Today')).toHaveAttribute('aria-pressed', 'true')
 
   await sheet.getByRole('textbox', { name: 'One task per line' }).fill('Milk\nBin day')
   await sheet.getByRole('button', { name: 'Add 2 tasks' }).click()
@@ -2065,22 +2065,93 @@ test('Place today survives the switch to Many, and places every line', async ({ 
   await expect.poll(() => activeNames(page)).toEqual(['Milk', 'Bin day'])
 })
 
-test('a daily cadence disables Place today rather than ignoring it', async ({ page, app }) => {
+/** One of capture's day chips, which are the editor's. */
+const dayChip = (sheet: Locator, name: string) =>
+  sheet.getByRole('group', { name: 'Pick a day' }).getByRole('button', { name, exact: true })
+const pressedDay = (sheet: Locator) =>
+  sheet.getByRole('group', { name: 'Pick a day' }).getByRole('button', { pressed: true })
+/** The date field past this week's chips. */
+const laterDate = (sheet: Locator) => sheet.getByLabel('Or a later date')
+
+test('capture places on a later day, past the week, and it is not on today', async ({
+  page,
+  app,
+}) => {
+  const later = addDays(app.today, 10)
+  await page.goto(app.url)
+  await page.getByRole('button', { name: 'Capture a new item' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Capture' })
+
+  await sheet.getByRole('textbox', { name: 'Task name' }).fill('Book the MOT')
+  await laterDate(sheet).fill(later)
+  await expect(sheet.getByText(/^It lands on /)).toBeVisible()
+  await sheet.getByRole('button', { name: /^add$/i }).click()
+  await expect(sheet).toHaveCount(0)
+
+  expect(inventory(await todoView(app), 'Book the MOT')!.effective_date).toBe(later)
+  expect((await dayView(app)).tasks.map((t) => t.name)).not.toContain('Book the MOT')
+})
+
+test('Many places every line on the day picked', async ({ page, app }) => {
+  const later = addDays(app.today, 10)
+  await page.goto(app.url)
+  const sheet = await openCapture(page, 'Many')
+
+  await laterDate(sheet).fill(later)
+  await sheet.getByRole('textbox', { name: 'One task per line' }).fill('Milk\nBin day')
+  await sheet.getByRole('button', { name: 'Add 2 tasks' }).click()
+  await expect(sheet).toHaveCount(0)
+
+  const todo = await todoView(app)
+  expect(inventory(todo, 'Milk')!.effective_date).toBe(later)
+  expect(inventory(todo, 'Bin day')!.effective_date).toBe(later)
+})
+
+test('a cadence that cannot reach the day picked drops the day rather than failing', async ({
+  page,
+  app,
+}) => {
+  // Always past Saturday, which is as far as a weekly task can be placed.
+  const later = addDays(app.today, 10)
+  await page.goto(app.url)
+  await page.getByRole('button', { name: 'Capture a new item' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Capture' })
+
+  await sheet.getByRole('textbox', { name: 'Task name' }).fill('Water the plants')
+  await laterDate(sheet).fill(later)
+  await sheet.getByText('More', { exact: true }).click()
+  await sheet.getByLabel('Cadence').selectOption('week')
+
+  // A weekly task's reach is this week's chips, so the date field goes, and
+  // nothing is chosen.
+  await expect(laterDate(sheet)).toHaveCount(0)
+  await expect(pressedDay(sheet)).toHaveCount(0)
+
+  // Back to a one-off, and the day is still there.
+  await sheet.getByLabel('Cadence').selectOption('')
+  await expect(laterDate(sheet)).toHaveValue(later)
+
+  await sheet.getByLabel('Cadence').selectOption('week')
+  await sheet.getByRole('button', { name: /^add$/i }).click()
+  await expect(sheet).toHaveCount(0)
+  const made = inventory(await todoView(app), 'Water the plants')
+  expect(made!.cadence).toBe('week')
+  expect(made!.effective_date).toBeNull()
+})
+
+test('a daily cadence takes the day away rather than ignoring it', async ({ page, app }) => {
   await page.goto(app.url)
 
   await page.getByRole('button', { name: 'Add task', exact: true }).click()
   const sheet = page.getByRole('dialog', { name: 'Capture' })
-  await sheet
-    .getByRole('group', { name: 'More' })
-    .count()
-    .catch(() => 0)
   await sheet.getByRole('textbox', { name: 'Task name' }).fill('Stretch')
   await sheet.getByText('More', { exact: true }).click()
   await sheet.getByLabel('Cadence').selectOption('day')
 
   // The server nulls the column for a daily task; the form says so rather than
-  // showing a ticked box that does nothing.
-  await expect(sheet.getByRole('checkbox', { name: /Place today/ })).toBeDisabled()
+  // showing a chosen day that does nothing.
+  await expect(sheet.getByRole('group', { name: 'Pick a day' })).toHaveCount(0)
+  await expect(sheet.getByText('A daily task is already on every day.')).toBeVisible()
 
   await sheet.getByRole('button', { name: /^add$/i }).click()
   await expect(sheet).toHaveCount(0)
@@ -2140,9 +2211,9 @@ test('a marker is added from capture and lands on top of today, as a badge on a 
   await page.goto(app.url)
 
   // From the capture button, which captures to the backlog for a task: a marker
-  // is today's whichever way the sheet was opened, so it has no box to tick.
+  // is today's whichever way the sheet was opened, so it has no day to pick.
   const sheet = await openCapture(page, 'Marker')
-  await expect(sheet.getByRole('checkbox', { name: /Place today/ })).toHaveCount(0)
+  await expect(sheet.getByRole('group', { name: 'Pick a day' })).toHaveCount(0)
   await sheet.getByRole('textbox', { name: 'Marker label' }).fill('2pm')
   await sheet.getByRole('button', { name: 'Add marker' }).click()
   await expect(sheet).toHaveCount(0)

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Cadence, ISODate } from '../shared/types.ts'
-import { Confirm, DayPicker, Sheet } from './ui.tsx'
+import { Confirm, DayField, Sheet } from './ui.tsx'
 import { TaskFields, draftIsValid, draftToPatch, type TaskDraft } from './TaskFields.tsx'
 
 /**
@@ -40,7 +40,7 @@ export function TaskEditor({
   locked: boolean
   today: ISODate
   placeable: ISODate[]
-  placeableMax: ISODate | null
+  placeableMax: (cadence: Cadence | null) => ISODate | null
   onClose: () => void
   onSave: (patch: Record<string, unknown>) => void
   onArchive: (id: number) => void
@@ -66,7 +66,12 @@ export function TaskEditor({
 
   // Daily tasks are never placed; the server nulls the column on write.
   const canPlace = draft.cadence !== 'day'
-  const placed = draft.planned_date !== null
+
+  // Bounded by the cadence being edited, not the one saved. A date that cadence
+  // cannot reach is dropped, as capture does, because Save would be refused.
+  // Dropped rather than cleared, so changing the cadence back restores it.
+  const max = placeableMax(draft.cadence || null)
+  const planned = draft.planned_date !== null && max !== null && draft.planned_date > max ? null : draft.planned_date
 
   return (
     <Sheet title="Edit task" onClose={onClose}>
@@ -79,34 +84,21 @@ export function TaskEditor({
             id: task.id,
             ...draftToPatch(draft),
             // Omitted when untouched: `update_task` leaves out what it is not sent.
-            ...(draft.planned_date !== openedOn ? { planned_date: draft.planned_date } : {}),
+            ...(planned !== openedOn ? { planned_date: planned } : {}),
           })
         }}
       >
         <TaskFields draft={draft} onChange={setDraft} categories={categories} />
 
         {canPlace && (
-          <div className="field">
-            <span className="field-label">Day</span>
-            <DayPicker
-              dates={placeable}
-              max={placeableMax}
-              today={today}
-              selected={draft.planned_date}
-              disabled={locked}
-              onPick={(date) => setDraft({ ...draft, planned_date: date })}
-            />
-            {placed && (
-              <button
-                type="button"
-                className="btn btn--small btn--quiet"
-                disabled={locked}
-                onClick={() => setDraft({ ...draft, planned_date: null })}
-              >
-                Clear day
-              </button>
-            )}
-          </div>
+          <DayField
+            dates={placeable}
+            max={max}
+            today={today}
+            selected={planned}
+            disabled={locked}
+            onChange={(date) => setDraft({ ...draft, planned_date: date })}
+          />
         )}
 
         <button className="btn btn--primary" type="submit" disabled={!draftIsValid(draft) || locked}>

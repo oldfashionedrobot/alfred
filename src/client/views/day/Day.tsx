@@ -533,6 +533,8 @@ export default function Day() {
           busy={busy}
           today={view.date}
           defaultPlaceToday={captureToday}
+          placeable={view.placeable_dates}
+          placeableMax={maxFor}
           onClose={() => setCapturing(false)}
           onCreate={async (patch) => {
             if (await run('create_task', patch, `Captured “${String(patch.name)}”.`)) {
@@ -583,7 +585,7 @@ export default function Day() {
           locked={busy}
           today={view.date}
           placeable={view.placeable_dates}
-          placeableMax={maxFor(editing.cadence)}
+          placeableMax={maxFor}
           onClose={() => setEditingId(null)}
           onSave={(patch) => {
             setEditingId(null)

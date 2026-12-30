@@ -184,12 +184,6 @@
   gap: var(--gap-1);
 }
 
-/* Between the One/Many toggle and whichever form it governs, because it governs
-   both. */
-.capture-today {
-  margin-block: var(--gap-2);
-}
-
 /* Baseline: a quiet tint, not a position. Since v17 a baseline task sorts like
    any other, and the tint and weight are what still pick it out. */
 .day-row--baseline {

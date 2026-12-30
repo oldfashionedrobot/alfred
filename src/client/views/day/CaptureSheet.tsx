@@ -7,7 +7,8 @@ import {
   type TaskDraft,
 } from '../../TaskFields.tsx'
 import type { Cadence, ISODate } from '../../../shared/types.ts'
-import { Sheet } from '../../ui.tsx'
+import { shortDate } from '../../dates.ts'
+import { DayField, Sheet } from '../../ui.tsx'
 // --- capture ----------------------------------------------------------------
 // One field, nothing else. Deliberately not extensible: a form on the fast path
 // is a form you stop bothering with.
@@ -41,6 +42,8 @@ export function CaptureSheet({
   busy,
   today,
   defaultPlaceToday,
+  placeable,
+  placeableMax,
   onClose,
   onCreate,
   onCreateMany,
@@ -48,8 +51,12 @@ export function CaptureSheet({
 }: {
   busy: boolean
   today: ISODate
-  /** Prechecked when capture was opened by "Add task" from today's list. */
+  /** Today is preselected when capture was opened by "Add task" from today's list. */
   defaultPlaceToday: boolean
+  /** The week's chips, as the editor's picker has them. */
+  placeable: ISODate[]
+  /** The far edge for a cadence; null is unbounded. */
+  placeableMax: (cadence: Cadence | null) => ISODate | null
   onClose: () => void
   onCreate: (patch: Record<string, unknown>) => void
   onCreateMany: (names: string[], plannedDate: ISODate | null) => void
@@ -61,17 +68,44 @@ export function CaptureSheet({
   const [label, setLabel] = useState('')
 
   /*
-   * One box for both task modes, held here rather than in `TaskFields`, because
+   * One day for both task modes, held here rather than in the draft, because
    * Many has no draft to put it in — it is a textarea and a count. Keeping it
    * above the mode forms also means switching modes does not lose the choice.
    */
-  const [placeToday, setPlaceToday] = useState(defaultPlaceToday)
+  const [day, setDay] = useState<ISODate | null>(defaultPlaceToday ? today : null)
 
   const many = mode === 'many'
   const names = parseNames(lines)
   // Daily tasks are never placed; the server nulls the column on write.
   const dailyOne = mode === 'one' && draft.cadence === 'day'
-  const placing = placeToday && !dailyOne
+  // Many makes one-offs, which have no far edge.
+  const max = placeableMax(mode === 'one' ? draft.cadence || null : null)
+  /*
+   * What will be sent. A cadence chosen after the day can put the day out of
+   * its reach — a date next month, then Weekly — and sending it would be a 409.
+   * It is dropped rather than cleared, so changing the cadence back restores it.
+   */
+  const planned = dailyOne || (day !== null && max !== null && day > max) ? null : day
+  /** Where the hint says it lands. */
+  const lands = planned === today ? 'today’s list' : planned !== null ? shortDate(planned) : null
+
+  /*
+   * After the fields and before Add, where the editor has it. One element, put
+   * in whichever task form is showing; Marker has none, a marker being always
+   * today's.
+   */
+  const dayField = dailyOne ? (
+    <p className="hint">A daily task is already on every day.</p>
+  ) : (
+    <DayField
+      dates={placeable}
+      max={max}
+      today={today}
+      selected={planned}
+      disabled={busy}
+      onChange={setDay}
+    />
+  )
 
   return (
     <Sheet title="Capture" onClose={onClose}>
@@ -91,22 +125,6 @@ export function CaptureSheet({
           </button>
         ))}
       </div>
-
-      {/* A marker is always today's, so there is nothing to choose. */}
-      {mode !== 'marker' && (
-        <label className="check capture-today">
-          <input
-            type="checkbox"
-            checked={placing}
-            disabled={busy || dailyOne}
-            onChange={(e) => setPlaceToday(e.target.checked)}
-          />
-          <span>
-            Place today
-            {dailyOne && <em> — a daily task is already on every day</em>}
-          </span>
-        </label>
-      )}
 
       {mode === 'marker' ? (
         <>
@@ -147,7 +165,7 @@ export function CaptureSheet({
             className="form form--stack"
             onSubmit={(e) => {
               e.preventDefault()
-              if (names.length > 0) onCreateMany(names, placing ? today : null)
+              if (names.length > 0) onCreateMany(names, planned)
             }}
           >
             {/* No More section. Cadence, category, baseline and colour are
@@ -166,6 +184,8 @@ export function CaptureSheet({
               />
             </label>
 
+            {dayField}
+
             <button
               className="btn btn--primary"
               type="submit"
@@ -182,8 +202,11 @@ export function CaptureSheet({
               to name: the Backlog track below today's list. Anything captured
               without a cadence lands in its Any time group. */}
           <p className="hint">
-            {placing
-              ? 'They all land on today’s list. Give them a cadence afterwards, in the Backlog below.'
+            {lands
+              ? `They all land on ${lands}.${
+                  // Only today: a cadence given later clears a date it cannot reach.
+                  planned === today ? ' Give them a cadence afterwards, in the Backlog below.' : ''
+                }`
               : 'They all go to the backlog with no date. Give them a cadence or a day afterwards, under Any time in the Backlog below.'}
           </p>
         </>
@@ -194,13 +217,15 @@ export function CaptureSheet({
             onSubmit={(e) => {
               e.preventDefault()
               if (draftIsValid(draft)) {
-                onCreate({ ...draftToPatch(draft), planned_date: placing ? today : null })
+                onCreate({ ...draftToPatch(draft), planned_date: planned })
               }
             }}
           >
             {/* Name is the fast path; everything else is behind a disclosure that
                 costs nothing closed. */}
             <TaskFields draft={draft} onChange={setDraft} collapseExtras autoFocusName />
+
+            {dayField}
 
             <button
               className="btn btn--primary"
@@ -211,8 +236,8 @@ export function CaptureSheet({
             </button>
           </form>
           <p className="hint">
-            {placing
-              ? 'It lands on today’s list.'
+            {lands
+              ? `It lands on ${lands}.`
               : 'A name alone goes to the backlog with no date — it won’t appear on today’s list.'}
           </p>
         </>
