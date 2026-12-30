@@ -400,6 +400,13 @@ today's list — placed today, or daily. A pasted batch keeps its typed order. A
 task moved onto today from the backlog with the day picker does not: that is not
 new, and it falls below the arrangement as it always has.
 
+**Capture places on any day.** Its task modes, One and Many, end with the
+editor's own Day field — `DayField` in `ui.tsx`, the week's chips, a date field
+past Saturday, and Clear day — bounded the same way, by the cadence being
+captured. *Add task* opens it with Today chosen, the + with no day. A cadence
+whose reach the chosen day is past drops the day from what is sent, rather than
+sending it for a 409, and changing the cadence back restores it.
+
 **Markers.** A marker is a row that marks a point in the day — *2pm*, *after
 lunch* — drawn as a line across the row with its name in a badge. It is a task
 with `is_marker` set, so the grip, the tick, the saved order and the edit button
@@ -489,7 +496,7 @@ the device's guess would hide the mismatch the form exists to fix.
 `bun test` runs 248. Each suite names its own timezone rather than inheriting the
 process's.
 
-Playwright runs 632 across four projects — `mobile` and `desktop` on Chrome,
+Playwright runs 648 across four projects — `mobile` and `desktop` on Chrome,
 `mobile-webkit` and `desktop-webkit` on WebKit. Every test gets its own server
 process and its own database file; the fixture signs in over HTTP. WebKit cannot
 run on macOS 14, so `bun run e2e` is Chrome only and `bun run e2e:docker` runs

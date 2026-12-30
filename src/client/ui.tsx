@@ -222,6 +222,9 @@ export function DayPicker({
       {dates.map((d) => (
         <button
           key={d}
+          // Not a submit: the editor and capture hold this inside their forms,
+          // and a chip that submitted saved the sheet on the first tap.
+          type="button"
           className="btn btn--small picker__day"
           aria-pressed={d === selected}
           disabled={disabled}
@@ -254,6 +257,50 @@ export function DayPicker({
             onPick(picked)
           }}
         />
+      )}
+    </div>
+  )
+}
+
+/**
+ * The Day field of the editor and of capture: the picker, and a way back to no
+ * day. One component so the two sheets cannot drift apart.
+ */
+export function DayField({
+  dates,
+  max,
+  today,
+  selected,
+  disabled,
+  onChange,
+}: {
+  dates: ISODate[]
+  max: ISODate | null
+  today: ISODate
+  selected: ISODate | null
+  disabled?: boolean
+  onChange: (date: ISODate | null) => void
+}) {
+  return (
+    <div className="field">
+      <span className="field-label">Day</span>
+      <DayPicker
+        dates={dates}
+        max={max}
+        today={today}
+        selected={selected}
+        disabled={disabled}
+        onPick={onChange}
+      />
+      {selected !== null && (
+        <button
+          type="button"
+          className="btn btn--small btn--quiet"
+          disabled={disabled}
+          onClick={() => onChange(null)}
+        >
+          Clear day
+        </button>
       )}
     </div>
   )

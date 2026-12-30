@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Cadence, ISODate } from '../shared/types.ts'
-import { Confirm, DayPicker, Sheet } from './ui.tsx'
+import { Confirm, DayField, Sheet } from './ui.tsx'
 import { TaskFields, draftIsValid, draftToPatch, type TaskDraft } from './TaskFields.tsx'
 
 /**
@@ -66,7 +66,6 @@ export function TaskEditor({
 
   // Daily tasks are never placed; the server nulls the column on write.
   const canPlace = draft.cadence !== 'day'
-  const placed = draft.planned_date !== null
 
   return (
     <Sheet title="Edit task" onClose={onClose}>
@@ -86,27 +85,14 @@ export function TaskEditor({
         <TaskFields draft={draft} onChange={setDraft} categories={categories} />
 
         {canPlace && (
-          <div className="field">
-            <span className="field-label">Day</span>
-            <DayPicker
-              dates={placeable}
-              max={placeableMax}
-              today={today}
-              selected={draft.planned_date}
-              disabled={locked}
-              onPick={(date) => setDraft({ ...draft, planned_date: date })}
-            />
-            {placed && (
-              <button
-                type="button"
-                className="btn btn--small btn--quiet"
-                disabled={locked}
-                onClick={() => setDraft({ ...draft, planned_date: null })}
-              >
-                Clear day
-              </button>
-            )}
-          </div>
+          <DayField
+            dates={placeable}
+            max={placeableMax}
+            today={today}
+            selected={draft.planned_date}
+            disabled={locked}
+            onChange={(date) => setDraft({ ...draft, planned_date: date })}
+          />
         )}
 
         <button className="btn btn--primary" type="submit" disabled={!draftIsValid(draft) || locked}>

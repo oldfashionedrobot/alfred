@@ -981,6 +981,30 @@ test('tapping a name in the panel opens the editor, and a rename persists', asyn
   expect(taskOf(await fetchTodo(app), 'Vacuum downstairs').id).toBe(id)
 })
 
+test('picking a day in the editor waits for Save', async ({ page, app }) => {
+  app.seed.task({ name: 'Call the vet', cadence: null })
+
+  await page.goto(app.url)
+  const backlog = await openPanel(page)
+  await backlog.getByRole('button', { name: 'Edit Call the vet' }).click()
+
+  // The chips used to submit the form they sit in, saving the sheet on the
+  // first tap with whatever else was half-typed.
+  const editor = page.getByRole('dialog', { name: 'Edit task' })
+  await editor
+    .getByRole('group', { name: 'Pick a day' })
+    .getByRole('button', { name: 'Today' })
+    .click()
+  await expect(editor).toBeVisible()
+  expect(taskOf(await fetchTodo(app), 'Call the vet').effective_date).toBeNull()
+
+  await editor.getByRole('textbox', { name: 'Task name' }).fill('Call the vet back')
+  await editor.getByRole('button', { name: /^save$/i }).click()
+  await expect(editor).toHaveCount(0)
+  const saved = taskOf(await fetchTodo(app), 'Call the vet back')
+  expect(saved.effective_date).toBe(app.today)
+})
+
 test('the editor opens from Backlog too, and a rename persists', async ({ page, app }) => {
   const id = app.seed.task({ name: 'Call the vet', cadence: null })
 
