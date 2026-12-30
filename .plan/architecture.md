@@ -283,7 +283,7 @@ src/client/
   api.ts             typed fetch, the client's only I/O
   dates.ts           date formatting and calendar arithmetic on strings
   zones.ts           the IANA zone list, for the two forms that offer one
-  ui.tsx             NoticeBar, Tick, Popover, DayPicker, Confirm, Sheet, placementMaxFor
+  ui.tsx             NoticeBar, Tick, Popover, DayPicker, DayField, Confirm, Sheet, placementMaxFor
   TaskFields.tsx     the task definition fields
   TaskEditor.tsx     the editor, opened from a To do row's Edit button and from a backlog row's name
   styles.css         tokens and primitives, including .track and .pane
@@ -405,7 +405,8 @@ editor's own Day field — `DayField` in `ui.tsx`, the week's chips, a date fiel
 past Saturday, and Clear day — bounded the same way, by the cadence being
 captured. *Add task* opens it with Today chosen, the + with no day. A cadence
 whose reach the chosen day is past drops the day from what is sent, rather than
-sending it for a 409, and changing the cadence back restores it.
+sending it for a 409, and changing the cadence back restores it. The editor
+follows the same rule with the cadence being edited.
 
 **Markers.** A marker is a row that marks a point in the day — *2pm*, *after
 lunch* — drawn as a line across the row with its name in a badge. It is a task
@@ -496,7 +497,7 @@ the device's guess would hide the mismatch the form exists to fix.
 `bun test` runs 248. Each suite names its own timezone rather than inheriting the
 process's.
 
-Playwright runs 648 across four projects — `mobile` and `desktop` on Chrome,
+Playwright runs 652 across four projects — `mobile` and `desktop` on Chrome,
 `mobile-webkit` and `desktop-webkit` on WebKit. Every test gets its own server
 process and its own database file; the fixture signs in over HTTP. WebKit cannot
 run on macOS 14, so `bun run e2e` is Chrome only and `bun run e2e:docker` runs

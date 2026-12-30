@@ -1005,6 +1005,36 @@ test('picking a day in the editor waits for Save', async ({ page, app }) => {
   expect(saved.effective_date).toBe(app.today)
 })
 
+test('a cadence that cannot reach the day picked drops it, rather than Save failing', async ({
+  page,
+  app,
+}) => {
+  app.seed.task({ name: 'Call the vet', cadence: null })
+  // Always past Saturday, which is as far as a weekly task can be placed.
+  const later = addDays(app.today, 10)
+
+  await page.goto(app.url)
+  const backlog = await openPanel(page)
+  await backlog.getByRole('button', { name: 'Edit Call the vet' }).click()
+  const editor = page.getByRole('dialog', { name: 'Edit task' })
+
+  // The limit used to be the cadence the task was saved with, so a one-off
+  // offered this date after Weekly was picked, and Save got a 409.
+  await editor.getByLabel('Or a later date').fill(later)
+  await editor.getByLabel('Cadence').selectOption('week')
+  await expect(editor.getByLabel('Or a later date')).toHaveCount(0)
+
+  await editor.getByLabel('Cadence').selectOption('')
+  await expect(editor.getByLabel('Or a later date')).toHaveValue(later)
+
+  await editor.getByLabel('Cadence').selectOption('week')
+  await editor.getByRole('button', { name: /^save$/i }).click()
+  await expect(editor).toHaveCount(0)
+  const saved = taskOf(await fetchTodo(app), 'Call the vet')
+  expect(saved.cadence).toBe('week')
+  expect(saved.effective_date).toBeNull()
+})
+
 test('the editor opens from Backlog too, and a rename persists', async ({ page, app }) => {
   const id = app.seed.task({ name: 'Call the vet', cadence: null })
 

@@ -203,7 +203,10 @@ export function CaptureSheet({
               without a cadence lands in its Any time group. */}
           <p className="hint">
             {lands
-              ? `They all land on ${lands}. Give them a cadence afterwards, in the Backlog below.`
+              ? `They all land on ${lands}.${
+                  // Only today: a cadence given later clears a date it cannot reach.
+                  planned === today ? ' Give them a cadence afterwards, in the Backlog below.' : ''
+                }`
               : 'They all go to the backlog with no date. Give them a cadence or a day afterwards, under Any time in the Backlog below.'}
           </p>
         </>

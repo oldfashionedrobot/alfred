@@ -362,7 +362,7 @@ export default function Backlog({
           locked={locked}
           today={view.today}
           placeable={view.placeable_dates}
-          placeableMax={maxFor(editing.cadence)}
+          placeableMax={maxFor}
           onClose={() => setEditingId(null)}
           onSave={(patch) => {
             setEditingId(null)

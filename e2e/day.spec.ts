@@ -2024,7 +2024,7 @@ test('Add task opens capture with the day already chosen, and it lands on today'
   expect(notDone(day).find((t) => t.name === 'Ring the plumber')?.planned_date).toBe(day.date)
 })
 
-test('the capture button leaves the box clear, and still captures to the backlog', async ({
+test('the capture button starts with no day, and still captures to the backlog', async ({
   page,
   app,
 }) => {
@@ -2144,10 +2144,6 @@ test('a daily cadence takes the day away rather than ignoring it', async ({ page
 
   await page.getByRole('button', { name: 'Add task', exact: true }).click()
   const sheet = page.getByRole('dialog', { name: 'Capture' })
-  await sheet
-    .getByRole('group', { name: 'More' })
-    .count()
-    .catch(() => 0)
   await sheet.getByRole('textbox', { name: 'Task name' }).fill('Stretch')
   await sheet.getByText('More', { exact: true }).click()
   await sheet.getByLabel('Cadence').selectOption('day')

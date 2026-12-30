@@ -585,7 +585,7 @@ export default function Day() {
           locked={busy}
           today={view.date}
           placeable={view.placeable_dates}
-          placeableMax={maxFor(editing.cadence)}
+          placeableMax={maxFor}
           onClose={() => setEditingId(null)}
           onSave={(patch) => {
             setEditingId(null)
